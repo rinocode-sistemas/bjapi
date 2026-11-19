@@ -464,7 +464,19 @@ router.get(
 // A partir daqui, tudo exige login de admin da loja.
 router.use(authenticate, requireRole("ADM"));
 
-function toAdminPedido(pedido) {
+// Unidade (KG, UN, ...) dos produtos dos pedidos — PedidoItem não guarda a
+// unidade, então busca no cadastro atual numa única consulta por lista.
+async function unidadesDosPedidos(empresaId, pedidos) {
+  const codigos = [...new Set(pedidos.flatMap((p) => p.itens.map((i) => i.produtoCodigo)))];
+  if (codigos.length === 0) return new Map();
+  const produtos = await prisma.produto.findMany({
+    where: { empresaId, codigo: { in: codigos } },
+    select: { codigo: true, unidade: true },
+  });
+  return new Map(produtos.map((p) => [p.codigo, p.unidade?.trim() || null]));
+}
+
+function toAdminPedido(pedido, unidades = new Map()) {
   return {
     id: pedido.id,
     numero: pedido.numero,
@@ -506,6 +518,7 @@ function toAdminPedido(pedido) {
       grupoNome: i.grupoNome,
       precoUnitario: i.precoUnitario.toString(),
       quantidade: i.quantidade.toString(),
+      unidade: unidades.get(i.produtoCodigo) ?? null,
       precoTotal: i.precoTotal.toString(),
       opcionais: i.opcionais ?? [],
       opcionaisGrupo: i.opcionaisGrupo ?? [],
@@ -557,7 +570,8 @@ router.get(
       include: { itens: true, pagamentos: true },
       orderBy: { numero: "desc" },
     });
-    res.json(pedidos.map(toAdminPedido));
+    const unidades = await unidadesDosPedidos(req.auth.empresaId, pedidos);
+    res.json(pedidos.map((p) => toAdminPedido(p, unidades)));
   }),
 );
 
@@ -596,8 +610,9 @@ router.get(
     const temMais = pedidos.length > limite;
     const pagina = temMais ? pedidos.slice(0, limite) : pedidos;
 
+    const unidades = await unidadesDosPedidos(req.auth.empresaId, pagina);
     res.json({
-      itens: pagina.map(toAdminPedido),
+      itens: pagina.map((p) => toAdminPedido(p, unidades)),
       proximoCursor: temMais ? pagina[pagina.length - 1].numero : null,
     });
   }),
@@ -830,7 +845,8 @@ router.patch(
       });
     }
 
-    res.json(toAdminPedido(atualizado));
+    const unidades = await unidadesDosPedidos(req.auth.empresaId, [atualizado]);
+    res.json(toAdminPedido(atualizado, unidades));
   }),
 );
 
