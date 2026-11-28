@@ -19,6 +19,8 @@ const cuponsRoutes = require("./routes/cupons.routes");
 const cnpjRoutes = require("./routes/cnpj.routes");
 const pedidosRoutes = require("./routes/pedidos.routes");
 const contatoRoutes = require("./routes/contato.routes");
+const apiTokensRoutes = require("./routes/apiTokens.routes");
+const apiExternaRoutes = require("./routes/apiExterna.routes");
 const { errorHandler } = require("./middleware/errorHandler");
 
 const app = express();
@@ -37,6 +39,9 @@ app.get("/", (_req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+// Antes de empresasRoutes: o router.use(SUPER) de lá não pode engolir
+// essa rota (ela já exige SUPER por conta própria, de qualquer forma).
+app.use("/api/empresas/:empresaId/tokens", apiTokensRoutes);
 app.use("/api/empresas", empresasRoutes);
 app.use("/api/usuarios", usuariosRoutes);
 app.use("/api/integracao", integracaoRoutes);
@@ -54,6 +59,8 @@ app.use("/api/cupons", cuponsRoutes);
 app.use("/api/cnpj", cnpjRoutes);
 app.use("/api/pedidos", pedidosRoutes);
 app.use("/api/contato", contatoRoutes);
+// API externa pra ERPs de terceiros — autenticada por ApiToken (superadmin).
+app.use("/api/v1", apiExternaRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ message: "Rota não encontrada." });

@@ -45,7 +45,6 @@ const lojaConfigSchema = z.object({
   permiteEntrega: z.boolean().optional(),
   permiteRetirada: z.boolean().optional(),
   cep: z.string().trim().nullable().optional(),
-  descontoFormaPagamento: z.enum(["PIX", "DIN", "AMBOS"]).nullable().optional(),
   descontoPercentual: z.number().min(0).max(100).nullable().optional(),
   quantidadeMinima: z.number().positive().nullable().optional(),
   corPrimaria: z
@@ -70,6 +69,9 @@ function comCacheBuster(url, empresa) {
 
 function toPublicConfig(empresa) {
   return {
+    // Tipo de cliente (definido no superadmin) — o painel esconde tudo que é
+    // do beijaflor quando for API (cliente integração).
+    origemCatalogo: empresa.origemCatalogo,
     nomeLoja: empresa.nomeLoja || empresa.nome,
     vendedorPadraoCodigo: empresa.vendedorPadraoCodigo,
     tabelaDePrecoPadraoCodigo: empresa.tabelaDePrecoPadraoCodigo,
@@ -85,7 +87,6 @@ function toPublicConfig(empresa) {
     permiteEntrega: empresa.permiteEntrega,
     permiteRetirada: empresa.permiteRetirada,
     cep: empresa.cep,
-    descontoFormaPagamento: empresa.descontoFormaPagamento,
     descontoPercentual: empresa.descontoPercentual?.toString() ?? null,
     quantidadeMinima: empresa.quantidadeMinima?.toString() ?? null,
     corPrimaria: empresa.corPrimaria,

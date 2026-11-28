@@ -8,6 +8,7 @@ const { carregarTabelaAtivaDaEmpresa, resolverPrecoProduto } = require("../lib/p
 const { imagemValida } = require("../lib/imagemProduto");
 const { sanitizarHtml, paraTextoPuro } = require("../lib/sanitizarHtml");
 const { carregarNotasProdutos, notaDoProduto } = require("../lib/avaliacaoProduto");
+const { carregarGradesDosProdutos } = require("../lib/gradeProduto");
 
 const router = Router();
 
@@ -223,7 +224,13 @@ router.get(
     // precisa disso e não paga esse custo extra por página.
     const mapaOpcionais = new Map();
     let mapaOpcionaisGrupo = new Map();
+    let mapaGrades = new Map();
     if (codigos) {
+      mapaGrades = await carregarGradesDosProdutos(
+        prisma,
+        empresa,
+        pagina.map((p) => p.id),
+      );
       const modosDeServir = await prisma.produtoModoDeServir.findMany({
         where: { empresaId: empresa.id, produtoCodigo: { in: pagina.map((p) => p.codigo) } },
         orderBy: { descricao: "asc" },
@@ -261,6 +268,9 @@ router.get(
           esgotado: empresa.controlaEstoque === true && Number(produto.saldo) <= 0,
           opcionais: mapaOpcionais.get(produto.codigo) ?? [],
           opcionaisGrupo: produto.grupoNome ? mapaOpcionaisGrupo.get(produto.grupoNome) ?? [] : [],
+          // Variações (tamanho/cor) — mesma regra dos opcionais: só na busca
+          // por lista fechada de códigos (carrinho/favoritos).
+          grade: mapaGrades.get(produto.id) ?? [],
         };
       }),
       proximoCursor: temMais ? pagina[pagina.length - 1].codigo : null,
@@ -310,6 +320,7 @@ router.get(
     const mapaOpcionaisGrupo = produto.grupoNome
       ? await carregarOpcionaisGrupoPorNome(empresa.id, [produto.grupoNome])
       : new Map();
+    const mapaGrades = await carregarGradesDosProdutos(prisma, empresa, [produto.id]);
 
     res.json({
       codigo: produto.codigo,
@@ -328,6 +339,8 @@ router.get(
         valorAdicional: m.valorAdicional.toString(),
       })),
       opcionaisGrupo: produto.grupoNome ? mapaOpcionaisGrupo.get(produto.grupoNome) ?? [] : [],
+      // Variações (tamanho/cor) — vazio = produto sem grade.
+      grade: mapaGrades.get(produto.id) ?? [],
     });
   }),
 );

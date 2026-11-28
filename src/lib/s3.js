@@ -38,7 +38,10 @@ async function subirLogo(empresaId, buffer, contentType) {
   return urlDoObjeto(key);
 }
 
-async function subirLogoThumb(empresaId, buffer) {
+// contentType só muda quando a logo veio pela API sem `sharp` instalado — aí
+// a própria logo (jpg/webp/svg) vira a miniatura (ver lib/miniaturaLogo.js);
+// a key continua thumb.png, o navegador segue o Content-Type.
+async function subirLogoThumb(empresaId, buffer, contentType = "image/png") {
   const client = buildS3Client();
   const key = `logos/${empresaId}/thumb.png`;
   await client.send(
@@ -46,7 +49,7 @@ async function subirLogoThumb(empresaId, buffer) {
       Bucket: BUCKET_NAME,
       Key: key,
       Body: buffer,
-      ContentType: "image/png",
+      ContentType: contentType,
       CacheControl: "public, max-age=300",
     }),
   );

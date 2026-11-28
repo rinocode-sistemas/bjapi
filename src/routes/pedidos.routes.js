@@ -7,6 +7,8 @@ const { carregarTabelaAtivaDaEmpresa, resolverPrecoProduto } = require("../lib/p
 const { authenticate, requireRole } = require("../middleware/auth");
 const { enviarPedidoParaErp } = require("../lib/enviarPedidoErp");
 const { sincronizarEmpresaEmBackground } = require("../lib/backgroundSync");
+const { unidadesDosPedidos, toAdminPedido } = require("../lib/pedidoSerializer");
+const { dispararEventoPedido, EVENTOS } = require("../lib/webhooks");
 
 const router = Router();
 
@@ -71,6 +73,9 @@ const pedidoSchema = z.object({
         // independente do ProdutoModoDeServir acima; revalidados contra o
         // banco abaixo (categoria/descrição/valor nunca vêm do client).
         opcionaisGrupo: z.array(z.string()).optional().default([]),
+        // Variação da grade (tamanho/cor) — obrigatória quando o produto tem
+        // grade; revalidada contra o banco (pertence ao produto, não esgotada).
+        sku: z.string().trim().min(1).max(40).nullable().optional(),
       }),
     )
     .min(1, "O carrinho está vazio."),
@@ -128,6 +133,20 @@ router.post(
     });
     const produtosPorCodigo = new Map(produtos.map((p) => [p.codigo, p]));
 
+    // Grade (tamanho/cor) dos produtos do carrinho — uma consulta só.
+    const gradesDoCarrinho = produtos.length
+      ? await prisma.produtoGrade.findMany({
+          where: { empresaId: empresa.id, produtoId: { in: produtos.map((p) => p.id) } },
+          include: { tamanho: true, cor: true },
+        })
+      : [];
+    const gradesPorProdutoId = new Map();
+    for (const g of gradesDoCarrinho) {
+      const lista = gradesPorProdutoId.get(g.produtoId) ?? [];
+      lista.push(g);
+      gradesPorProdutoId.set(g.produtoId, lista);
+    }
+
     // Opcionais (ProdutoModoDeServir) pedidos em qualquer item — revalidados
     // de uma vez só contra o banco; descrição/valor vêm sempre daqui, nunca
     // do que o client mandou.
@@ -184,6 +203,22 @@ router.post(
         throw new HttpError(400, `Um dos produtos do carrinho não está mais disponível (código ${item.codigo}).`);
       }
       const { precoFinal } = resolverPrecoProduto(produto, tabelaAtiva);
+
+      // Variação da grade — produto com grade exige uma variação dele mesmo.
+      const gradesDoProduto = gradesPorProdutoId.get(produto.id) ?? [];
+      let variacao = null;
+      if (gradesDoProduto.length > 0) {
+        variacao = gradesDoProduto.find((g) => g.sku === item.sku) ?? null;
+        if (!variacao) {
+          throw new HttpError(400, `Escolha o tamanho/cor de "${produto.descricao}".`);
+        }
+        if (empresa.controlaEstoque === true && Number(variacao.saldo) <= 0) {
+          throw new HttpError(400, `A variação escolhida de "${produto.descricao}" esgotou.`);
+        }
+      } else if (item.sku) {
+        throw new HttpError(400, `"${produto.descricao}" não tem variações — atualize o carrinho.`);
+      }
+
       // Opcionais escolhidos pra este produto — ids que não batem com nenhum
       // ProdutoModoDeServir real (removido nesse meio-tempo, etc.) são
       // simplesmente ignorados, sem travar o pedido.
@@ -242,6 +277,9 @@ router.post(
           descricao: i.nome,
           valorAdicional: i.valorAdicional.toString(),
         })),
+        sku: variacao?.sku ?? null,
+        gradeTamanho: variacao?.tamanho?.nome ?? null,
+        gradeCor: variacao?.cor?.nome ?? null,
       };
     });
 
@@ -309,13 +347,11 @@ router.post(
       throw new HttpError(400, "Número de parcelas inválido para essa forma de pagamento.");
     }
 
-    // Desconto por forma de pagamento (Pix/Dinheiro/Ambos) configurado no admin.
+    // Desconto especial — vale para as formas de pagamento que o lojista
+    // marcou (FormaPagamento.descontoEspecial), com o percentual da loja.
     let descontoPagamentoValor = 0;
-    if (empresa.descontoFormaPagamento && empresa.descontoPercentual) {
-      const aplica =
-        empresa.descontoFormaPagamento === "AMBOS" ||
-        empresa.descontoFormaPagamento === formaPagamento.codigo;
-      if (aplica) descontoPagamentoValor = (subtotal * Number(empresa.descontoPercentual)) / 100;
+    if (formaPagamento.descontoEspecial && Number(empresa.descontoPercentual) > 0) {
+      descontoPagamentoValor = (subtotal * Number(empresa.descontoPercentual)) / 100;
     }
 
     const freteGratisEfetivo =
@@ -385,11 +421,14 @@ router.post(
     // ver/reenviar depois (ver enviarPedidoErp.js). Depois do envio, puxa
     // produto/estoque atualizado do ERP (ver backgroundSync.js), com debounce
     // próprio por empresa.
-    if (pedido.status === "ACEITO") {
+    // Loja com catálogo via API (ERP de terceiro) nunca fala com o beijaflor
+    // — o ERP dela fica sabendo pelo webhook abaixo (ou consultando /v1).
+    if (pedido.status === "ACEITO" && empresa.origemCatalogo === "BEIJAFLOR") {
       enviarPedidoParaErp(prisma, empresa.id, pedido.id)
         .catch((err) => console.error("Falha ao enviar pedido ao ERP:", err))
         .then(() => sincronizarEmpresaEmBackground(empresa.id, "pedido"));
     }
+    dispararEventoPedido(empresa.id, EVENTOS.PEDIDO_CRIADO, pedido.id);
 
     res.status(201).json(toPublicPedido(pedido));
   }),
@@ -463,75 +502,6 @@ router.get(
 
 // A partir daqui, tudo exige login de admin da loja.
 router.use(authenticate, requireRole("ADM"));
-
-// Unidade (KG, UN, ...) dos produtos dos pedidos — PedidoItem não guarda a
-// unidade, então busca no cadastro atual numa única consulta por lista.
-async function unidadesDosPedidos(empresaId, pedidos) {
-  const codigos = [...new Set(pedidos.flatMap((p) => p.itens.map((i) => i.produtoCodigo)))];
-  if (codigos.length === 0) return new Map();
-  const produtos = await prisma.produto.findMany({
-    where: { empresaId, codigo: { in: codigos } },
-    select: { codigo: true, unidade: true },
-  });
-  return new Map(produtos.map((p) => [p.codigo, p.unidade?.trim() || null]));
-}
-
-function toAdminPedido(pedido, unidades = new Map()) {
-  return {
-    id: pedido.id,
-    numero: pedido.numero,
-    status: pedido.status,
-    statusEnvioErp: pedido.statusEnvioErp,
-    erpPedidoId: pedido.erpPedidoId,
-    erpErro: pedido.erpErro,
-    tipoOperacao: pedido.tipoOperacao,
-    cliente: {
-      nome: pedido.clienteNome,
-      cpfCnpj: pedido.clienteCpfCnpj,
-      razaoSocial: pedido.clienteRazaoSocial,
-      inscricaoEstadual: pedido.clienteInscricaoEstadual,
-      telefone: pedido.clienteTelefone,
-    },
-    endereco:
-      pedido.tipoOperacao === "ENTREGA"
-        ? {
-            cep: pedido.enderecoCep,
-            rua: pedido.enderecoRua,
-            numero: pedido.enderecoNumero,
-            referencia: pedido.enderecoReferencia,
-            bairro: pedido.enderecoBairro,
-            cidade: pedido.enderecoCidade,
-            estado: pedido.enderecoEstado,
-          }
-        : null,
-    cupomCodigo: pedido.cupomCodigo,
-    nota: pedido.nota,
-    comentario: pedido.comentario,
-    subtotal: pedido.subtotal.toString(),
-    descontoCupomValor: pedido.descontoCupomValor.toString(),
-    descontoPagamentoValor: pedido.descontoPagamentoValor.toString(),
-    freteValor: pedido.freteValor.toString(),
-    total: pedido.total.toString(),
-    itens: pedido.itens.map((i) => ({
-      produtoCodigo: i.produtoCodigo,
-      descricao: i.descricao,
-      grupoNome: i.grupoNome,
-      precoUnitario: i.precoUnitario.toString(),
-      quantidade: i.quantidade.toString(),
-      unidade: unidades.get(i.produtoCodigo) ?? null,
-      precoTotal: i.precoTotal.toString(),
-      opcionais: i.opcionais ?? [],
-      opcionaisGrupo: i.opcionaisGrupo ?? [],
-    })),
-    pagamentos: pedido.pagamentos.map((p) => ({
-      formaPagamentoCodigo: p.formaPagamentoCodigo,
-      formaPagamentoNome: p.formaPagamentoNome,
-      parcelas: p.parcelas,
-      valor: p.valor.toString(),
-    })),
-    createdAt: pedido.createdAt.toISOString(),
-  };
-}
 
 // Admin — liga/desliga o aceite automático de pedidos novos (tela Pedidos).
 router.get(
@@ -836,7 +806,13 @@ router.patch(
       include: { itens: true, pagamentos: true },
     });
 
-    if (status === "ACEITO") {
+    dispararEventoPedido(req.auth.empresaId, EVENTOS.PEDIDO_STATUS_ALTERADO, pedido.id);
+
+    const empresaDoPedido = await prisma.empresa.findUnique({
+      where: { id: req.auth.empresaId },
+      select: { origemCatalogo: true },
+    });
+    if (status === "ACEITO" && empresaDoPedido.origemCatalogo === "BEIJAFLOR") {
       await enviarPedidoParaErp(prisma, req.auth.empresaId, pedido.id);
       sincronizarEmpresaEmBackground(req.auth.empresaId, "pedido");
       atualizado = await prisma.pedido.findUnique({

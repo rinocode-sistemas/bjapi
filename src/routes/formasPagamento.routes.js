@@ -4,6 +4,7 @@ const prisma = require("../lib/prisma");
 const { HttpError } = require("../lib/httpError");
 const { asyncHandler } = require("../lib/asyncHandler");
 const { authenticate, requireRole } = require("../middleware/auth");
+const { recalcularMaximoParcelas } = require("../lib/maximoParcelas");
 
 const router = Router();
 
@@ -13,6 +14,7 @@ function toPublicFormaPagamento(formaPagamento) {
     nome: formaPagamento.nome,
     maximoParcelas: formaPagamento.maximoParcelas,
     usaNoSite: formaPagamento.usaNoSite,
+    descontoEspecial: formaPagamento.descontoEspecial,
   };
 }
 
@@ -51,7 +53,12 @@ router.get(
 router.patch(
   "/:codigo",
   asyncHandler(async (req, res) => {
-    const { usaNoSite } = z.object({ usaNoSite: z.boolean() }).parse(req.body);
+    const data = z
+      .object({ usaNoSite: z.boolean().optional(), descontoEspecial: z.boolean().optional() })
+      .refine((d) => d.usaNoSite !== undefined || d.descontoEspecial !== undefined, {
+        message: "Informe usaNoSite e/ou descontoEspecial.",
+      })
+      .parse(req.body);
     const formaPagamento = await prisma.formaPagamento.findUnique({
       where: {
         empresaId_codigo: {
@@ -64,21 +71,12 @@ router.patch(
 
     const atualizada = await prisma.formaPagamento.update({
       where: { id: formaPagamento.id },
-      data: { usaNoSite },
+      data,
     });
 
     // Reflete imediatamente no "Em até Nx sem juros" do storefront, sem
     // esperar a próxima sincronização.
-    const formasAtivas = await prisma.formaPagamento.findMany({
-      where: { empresaId: req.auth.empresaId, usaNoSite: true },
-      select: { maximoParcelas: true },
-    });
-    const maximoParcelas =
-      formasAtivas.reduce((max, f) => Math.max(max, f.maximoParcelas), 0) || null;
-    await prisma.empresa.update({
-      where: { id: req.auth.empresaId },
-      data: { maximoParcelas },
-    });
+    await recalcularMaximoParcelas(prisma, req.auth.empresaId);
 
     res.json(toPublicFormaPagamento(atualizada));
   }),

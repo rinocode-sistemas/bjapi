@@ -18,7 +18,23 @@ router.get(
   asyncHandler(async (req, res) => {
     const empresa = await prisma.empresa.findUnique({
       where: { slug: req.params.slug },
-      include: { _count: { select: { vendedores: true, bairros: true } } },
+      include: {
+        _count: {
+          select: {
+            vendedores: true,
+            bairros: true,
+            produtos: true,
+            formasPagamento: { where: { usaNoSite: true } },
+          },
+        },
+        // Nomes das formas com desconto especial — texto do selo "No Pix com
+        // X% OFF" da vitrine.
+        formasPagamento: {
+          where: { usaNoSite: true, descontoEspecial: true },
+          select: { nome: true },
+          orderBy: { nome: "asc" },
+        },
+      },
     });
     if (!empresa) throw new HttpError(404, "Loja não encontrada.");
     if (!empresa.ativo) throw new HttpError(403, "Loja inativa. Entre em contato com o suporte.");
@@ -34,6 +50,8 @@ router.get(
       onboardingCompleto: calcularOnboarding(empresa, {
         totalVendedores: empresa._count.vendedores,
         totalBairros: empresa._count.bairros,
+        totalProdutos: empresa._count.produtos,
+        totalFormasAtivas: empresa._count.formasPagamento,
       }).completo,
       corPrimaria: empresa.corPrimaria,
       logoThumbUrl: comCacheBuster(empresa.logoThumbUrl, empresa),
@@ -49,8 +67,9 @@ router.get(
       permiteRetirada: empresa.permiteRetirada,
       maximoParcelas: empresa.maximoParcelas,
       freteGratisTodaLoja: empresa.bairrosFreteGratis,
-      descontoFormaPagamento: empresa.descontoFormaPagamento,
       descontoPercentual: empresa.descontoPercentual?.toString() ?? null,
+      descontoFormasPagamento: empresa.formasPagamento.map((f) => f.nome),
+      origemCatalogo: empresa.origemCatalogo,
       pedidoMinimo: empresa.pedidoMinimo?.toString() ?? null,
       valorPadraoFrete: empresa.valorPadraoFrete?.toString() ?? null,
       contatoWhatsapp: empresa.contatoWhatsapp,
@@ -103,10 +122,18 @@ router.get(
         horarios: true,
         ultimaSincronizacao: true,
         vendedorPadraoCodigo: true,
+        origemCatalogo: true,
         contatoEmail: true,
         contatoTelefone: true,
         bairrosFreteGratis: true,
-        _count: { select: { vendedores: true, bairros: true } },
+        _count: {
+          select: {
+            vendedores: true,
+            bairros: true,
+            produtos: true,
+            formasPagamento: { where: { usaNoSite: true } },
+          },
+        },
       },
       orderBy: { nome: "asc" },
     });
@@ -116,6 +143,8 @@ router.get(
         calcularOnboarding(empresa, {
           totalVendedores: empresa._count.vendedores,
           totalBairros: empresa._count.bairros,
+          totalProdutos: empresa._count.produtos,
+          totalFormasAtivas: empresa._count.formasPagamento,
         }).completo,
     );
 
@@ -138,7 +167,9 @@ router.get(
 router.use(authenticate, requireRole("SUPER"));
 
 const empresaBaseFields = {
-  codigoId: z.string().trim().min(1),
+  // Obrigatório só pra cliente beijaflor (checado abaixo) — cliente
+  // integração não tem registro no beijaflor.
+  codigoId: z.string().trim().max(40).optional(),
   nome: z.string().trim().min(1),
   // Não é mais preenchido no cadastro — vem do próprio ERP na 1ª sincronização
   // (ver /integracao/sincronizar) e é gravado automaticamente na empresa.
@@ -155,14 +186,27 @@ const empresaBaseFields = {
   bairro: z.string().trim().min(1, "Informe o bairro."),
   cidade: z.string().trim().min(1, "Informe a cidade."),
   estado: z.string().trim().min(1, "Informe o estado."),
+  // Tipo de cliente (ver enum OrigemCatalogo no schema): BEIJAFLOR ou API
+  // (cliente integração — exibido assim no superadmin).
+  origemCatalogo: z.enum(["BEIJAFLOR", "API"]).optional(),
+  // Em loja BEIJAFLOR vem do ERP a cada sincronização; em loja API é
+  // definido aqui (o ERP de terceiro não informa).
+  controlaEstoque: z.boolean().nullable().optional(),
 };
 
-const empresaCreateSchema = z.object({
-  ...empresaBaseFields,
-  senha: z.string().min(1, "Informe a senha do usuário administrador da empresa.").refine(isSenhaForte, {
-    message: SENHA_MSG,
-  }),
-});
+const MSG_CODIGO_ID = "Informe o Id do registro beijaflor (obrigatório para cliente beijaflor).";
+
+const empresaCreateSchema = z
+  .object({
+    ...empresaBaseFields,
+    senha: z.string().min(1, "Informe a senha do usuário administrador da empresa.").refine(isSenhaForte, {
+      message: SENHA_MSG,
+    }),
+  })
+  .refine((d) => d.origemCatalogo === "API" || Boolean(d.codigoId), {
+    path: ["codigoId"],
+    message: MSG_CODIGO_ID,
+  });
 
 const empresaUpdateSchema = z
   .object(empresaBaseFields)
@@ -179,7 +223,7 @@ function toPublicEmpresa(empresa) {
   const adm = empresa.usuarios?.find((u) => u.role === "ADM");
   return {
     id: empresa.id,
-    codigoId: empresa.codigoId,
+    codigoId: empresa.codigoId ?? "",
     nome: empresa.nome,
     empresaCodigo: empresa.empresaCodigo,
     slug: empresa.slug,
@@ -195,6 +239,8 @@ function toPublicEmpresa(empresa) {
     bairro: empresa.bairro ?? "",
     cidade: empresa.cidade ?? "",
     estado: empresa.estado ?? "",
+    origemCatalogo: empresa.origemCatalogo,
+    controlaEstoque: empresa.controlaEstoque ?? false,
   };
 }
 
@@ -229,7 +275,8 @@ router.post(
     const empresa = await prisma.$transaction(async (tx) => {
       const criada = await tx.empresa.create({
         data: {
-          codigoId: data.codigoId,
+          // Cliente integração não guarda Id do beijaflor.
+          codigoId: data.origemCatalogo === "API" ? null : data.codigoId,
           nome: data.nome,
           // Ponto de partida do nome exibido na loja — o lojista pode
           // customizar depois pela tela de Configurações (ver lojaConfig.routes.js).
@@ -245,6 +292,8 @@ router.post(
           bairro: data.bairro || null,
           cidade: data.cidade || null,
           estado: data.estado || null,
+          origemCatalogo: data.origemCatalogo ?? "BEIJAFLOR",
+          ...(data.origemCatalogo === "API" && { controlaEstoque: data.controlaEstoque ?? false }),
         },
       });
 
@@ -280,13 +329,22 @@ router.put(
     });
     if (!atual) throw new HttpError(404, "Empresa não encontrada.");
 
+    // Cliente beijaflor precisa do Id do registro (a sincronização confere
+    // as credenciais contra ele) — inclusive ao trocar de integração pra
+    // beijaflor.
+    const origemFinal = data.origemCatalogo ?? atual.origemCatalogo;
+    const codigoIdFinal = data.codigoId !== undefined ? data.codigoId : atual.codigoId;
+    if (origemFinal === "BEIJAFLOR" && !codigoIdFinal) {
+      throw new HttpError(400, "Informe o Id do registro beijaflor (obrigatório para cliente beijaflor).");
+    }
+
     const adm = atual.usuarios.find((u) => u.role === "ADM");
 
     const empresa = await prisma.$transaction(async (tx) => {
       await tx.empresa.update({
         where: { id },
         data: {
-          ...(data.codigoId !== undefined && { codigoId: data.codigoId }),
+          ...(data.codigoId !== undefined && { codigoId: data.codigoId || null }),
           ...(data.nome !== undefined && { nome: data.nome }),
           // Continua espelhando o nome exibido na loja só enquanto o
           // lojista nunca customizou (ver nomeLojaCustomizado) — depois
@@ -303,6 +361,9 @@ router.put(
           ...(data.bairro !== undefined && { bairro: data.bairro || null }),
           ...(data.cidade !== undefined && { cidade: data.cidade || null }),
           ...(data.estado !== undefined && { estado: data.estado || null }),
+          ...(data.origemCatalogo !== undefined && { origemCatalogo: data.origemCatalogo }),
+          ...((data.origemCatalogo ?? atual.origemCatalogo) === "API" &&
+            data.controlaEstoque !== undefined && { controlaEstoque: data.controlaEstoque }),
         },
       });
 

@@ -17,8 +17,18 @@ router.get(
 
     const totalVendedores = await prisma.vendedor.count({ where: { empresaId: empresa.id } });
     const totalBairros = await prisma.bairro.count({ where: { empresaId: empresa.id } });
+    const totalProdutos = await prisma.produto.count({ where: { empresaId: empresa.id } });
+    const totalFormasAtivas = await prisma.formaPagamento.count({
+      where: { empresaId: empresa.id, usaNoSite: true },
+    });
 
-    res.json(calcularOnboarding(empresa, { totalVendedores, totalBairros }));
+    res.json({
+      ...calcularOnboarding(empresa, { totalVendedores, totalBairros, totalProdutos, totalFormasAtivas }),
+      origemCatalogo: empresa.origemCatalogo,
+      // Pro onboarding do cliente integração explicar o que falta no passo 1.
+      totalProdutos,
+      totalFormasAtivas,
+    });
   }),
 );
 

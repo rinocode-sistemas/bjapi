@@ -7,6 +7,16 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// De onde vem o catálogo (produtos, grupos, formas de pagamento) da loja —
+// os dois canais são TOTALMENTE paralelos e nunca se misturam numa mesma loja:
+// BEIJAFLOR: sincronização com o beijaflor ERP (padrão, fluxo original).
+// API: ERP de terceiro enviando pela API externa (/api/v1) com ApiToken —
+// a loja não sincroniza nem envia pedido pro beijaflor.
+enum OrigemCatalogo {
+  BEIJAFLOR
+  API
+}
+
 enum Role {
   SUPER
   ADM
@@ -15,7 +25,10 @@ enum Role {
 
 model Empresa {
   id                  String    @id @default(cuid())
-  codigoId            String    @unique
+  // Id do registro no beijaflor — só cliente beijaflor tem (obrigatório
+  // pra ele, validado na rota); cliente integração fica com null. Vários
+  // nulls não violam o @unique no Postgres.
+  codigoId            String?   @unique
   // Nome "oficial" cadastrado pelo superadmin — não é mais o nome exibido pro
   // cliente (ver nomeLoja abaixo), mas continua existindo como referência
   // interna da própria empresa.
@@ -36,6 +49,9 @@ model Empresa {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
   usuarios            Usuario[]
+
+  // Definido no superadmin — ver enum OrigemCatalogo.
+  origemCatalogo OrigemCatalogo @default(BEIJAFLOR)
 
   // Integração com o ERP beijaflor
   identificacaoApi    String?          @unique
@@ -86,10 +102,16 @@ model Empresa {
   // não precisar consultar FormaPagamento toda vez que a loja for exibida.
   maximoParcelas Int?
 
-  // Desconto por forma de pagamento (Pix ou dinheiro) — aplica-se às formas
-  // de pagamento sincronizadas do ERP cujo código seja "PIX" ou "DIN".
-  descontoFormaPagamento String? // "PIX" | "DIN"
+  // Desconto especial por forma de pagamento: o percentual é da loja e vale
+  // para as formas marcadas pelo lojista (FormaPagamento.descontoEspecial) —
+  // sem depender do código da forma, então funciona igual pra cliente
+  // beijaflor e integração.
   descontoPercentual     Decimal? @db.Decimal(5, 2)
+  // LEGADO — regra antiga por código ("PIX" | "DIN" | "AMBOS"). Não é mais
+  // lida pelo código; prisma/scripts/migrar-desconto-forma-pagamento.js
+  // converte o valor em FormaPagamento.descontoEspecial e limpa a coluna.
+  // Remover depois que o script rodar em todos os ambientes.
+  descontoFormaPagamento String?
 
   // Quantidade mínima (e passo de incremento) para adicionar um produto ao
   // pedido — usado por lojas que vendem por peso/fração (ex.: hortifruti,
@@ -128,6 +150,84 @@ model Empresa {
   // padrão pra loja não precisar aceitar manualmente cada pedido desde o
   // primeiro dia; quem quiser revisar antes é que desliga.
   autoAceitarPedidos Boolean @default(true)
+
+  apiTokens ApiToken[]
+
+  // Grade (tamanho/cor) — só existe em loja com origemCatalogo = API.
+  tamanhos      Tamanho[]
+  cores         Cor[]
+  produtoGrades ProdutoGrade[]
+}
+
+// Token de acesso pra ERPs/sistemas de terceiros consumirem a API externa
+// (/api/v1) em nome de UMA empresa — gerado só pelo superadmin. O token
+// bruto é mostrado uma única vez, na criação; aqui fica só o hash SHA-256
+// (o token tem 256 bits aleatórios, então um hash rápido basta e permite
+// buscar direto pelo índice — bcrypt não serviria pra lookup). Revogar não
+// apaga o registro, só preenche revogadoEm (histórico/auditoria).
+model ApiToken {
+  id        String  @id @default(cuid())
+  empresaId String
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  // Identificação livre (ex.: "ERP Fulano — matriz").
+  nome      String
+  tokenHash String   @unique
+  // Início do token bruto (ex.: "bjk_a1B2c3D4") — só pra reconhecer qual
+  // token é qual na listagem, sem guardar o segredo.
+  prefixo   String
+  // Permissões do token — ver src/lib/apiEscopos.js.
+  escopos   String[]
+
+  // Nulo = sem validade.
+  expiraEm    DateTime?
+  revogadoEm  DateTime?
+  ultimoUsoEm DateTime?
+
+  // Webhook — URL do ERP que recebe os eventos de pedido (só tokens com
+  // pedidos:ler). O segredo assina cada entrega (HMAC-SHA256); fica cifrado
+  // (lib/crypto.js) porque precisamos dele em claro pra assinar.
+  webhookUrl            String?
+  webhookSegredoCifrado String?
+  webhookEntregas       WebhookEntrega[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([empresaId])
+}
+
+enum StatusWebhook {
+  PENDENTE
+  ENTREGUE
+  FALHOU
+}
+
+// Fila (outbox) de eventos de webhook — o evento é gravado antes de qualquer
+// tentativa de entrega, então nenhum evento se perde se o ERP estiver fora
+// do ar ou o processo reiniciar: o agendador (lib/webhooks.js) retenta com
+// backoff até ENTREGUE ou esgotar as tentativas (FALHOU).
+model WebhookEntrega {
+  id         String   @id @default(cuid())
+  apiTokenId String
+  apiToken   ApiToken @relation(fields: [apiTokenId], references: [id], onDelete: Cascade)
+
+  evento  String
+  // Conteúdo de "dados" do corpo enviado (ex.: o pedido completo).
+  payload Json
+
+  status             StatusWebhook @default(PENDENTE)
+  tentativas         Int           @default(0)
+  proximaTentativaEm DateTime      @default(now())
+  ultimoStatusHttp   Int?
+  ultimoErro         String?       @db.Text
+  entregueEm         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, proximaTentativaEm])
+  @@index([apiTokenId, createdAt])
 }
 
 model Vendedor {
@@ -143,15 +243,19 @@ model Vendedor {
 }
 
 model FormaPagamento {
-  id             String   @id @default(cuid())
-  empresaId      String
-  empresa        Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
-  codigo         String
-  nome           String
-  maximoParcelas Int
-  usaNoSite      Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id               String   @id @default(cuid())
+  empresaId        String
+  empresa          Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  codigo           String
+  nome             String
+  maximoParcelas   Int
+  usaNoSite        Boolean  @default(true)
+  // Marcado pelo lojista (tela Formas de pagamento): recebe o desconto de
+  // Empresa.descontoPercentual. Nunca tocado pela sincronização do
+  // beijaflor nem pelo envio da API externa.
+  descontoEspecial Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@unique([empresaId, codigo])
 }
@@ -204,6 +308,10 @@ model Produto {
   imagem2 String?
   imagem3 String?
 
+  // Variações (tamanho/cor) — vazio = produto sem grade. Com grade, saldo
+  // acima é a soma dos saldos das variações (recalculado a cada envio).
+  grades ProdutoGrade[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -238,6 +346,70 @@ model ProdutoModoDeServir {
   @@index([empresaId, produtoCodigo])
 }
 
+// Grade de produtos (API externa) — tamanhos e cores são cadastros da loja,
+// referenciados pelas variações (ProdutoGrade). codigo = chave no ERP.
+model Tamanho {
+  id        String  @id @default(cuid())
+  empresaId String
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  codigo    Int
+  nome      String
+  // Ordem de exibição na vitrine (P, M, G...) — o nome não ordena sozinho.
+  ordem     Int     @default(0)
+
+  grades ProdutoGrade[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([empresaId, codigo])
+}
+
+model Cor {
+  id        String  @id @default(cuid())
+  empresaId String
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  codigo    Int
+  nome      String
+  // "#RRGGBB" opcional — amostra de cor na vitrine.
+  hex       String?
+
+  grades ProdutoGrade[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([empresaId, codigo])
+}
+
+// Variação de um produto (SKU) — combinação de tamanho e/ou cor com saldo
+// próprio. FKs reais pra Tamanho/Cor (NoAction: não dá pra apagar um
+// tamanho/cor em uso; a exclusão da empresa inteira continua cascateando,
+// já que NoAction só é checado no fim do comando). A combinação
+// (tamanho, cor) é única por produto — validado na API, porque com colunas
+// anuláveis o Postgres não garante isso num @@unique.
+model ProdutoGrade {
+  id        String  @id @default(cuid())
+  empresaId String
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  produtoId String
+  produto   Produto @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+
+  sku       String
+  tamanhoId String?
+  tamanho   Tamanho? @relation(fields: [tamanhoId], references: [id], onDelete: NoAction)
+  corId     String?
+  cor       Cor?     @relation(fields: [corId], references: [id], onDelete: NoAction)
+  saldo     Decimal  @db.Decimal(12, 3)
+  imagem    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([empresaId, sku])
+  @@index([produtoId])
+}
+
 // Disponibilidade por grupo (categoria) de produto — os grupos em si vêm do
 // ERP (Produto.grupoNome), essa tabela só guarda a preferência do admin de
 // ocultar um grupo inteiro do site, no mesmo espírito do Produto.usaNoSite.
@@ -246,6 +418,9 @@ model GrupoProduto {
   empresaId String
   empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
   nome      String
+  // Chave do grupo no ERP de terceiro (API externa, PUT /v1/grupos) — nulo
+  // em loja beijaflor, onde o grupo é só o texto Produto.grupoNome.
+  codigo    Int?
 
   disponivel Boolean @default(true)
 
@@ -255,6 +430,7 @@ model GrupoProduto {
   updatedAt DateTime @updatedAt
 
   @@unique([empresaId, nome])
+  @@unique([empresaId, codigo])
 }
 
 // Categoria de opcionais configurada localmente pelo lojista para um GRUPO de
@@ -512,6 +688,9 @@ model Pedido {
   @@unique([empresaId, numero])
   @@index([empresaId, createdAt])
   @@index([empresaId, status])
+  // Consulta incremental da API externa (?atualizadoDesde=) — ERP puxando
+  // só o que mudou desde a última leitura.
+  @@index([empresaId, updatedAt])
 }
 
 model PedidoPagamento {
@@ -562,6 +741,12 @@ model PedidoItem {
   // vem com a soma desses valores embutida.
   // [{ categoria: string, descricao: string, valorAdicional: string }]
   opcionaisGrupo Json?
+
+  // Variação da grade escolhida (API externa) — fotografia, não FK, como o
+  // resto do item: o histórico não pode mudar se a grade mudar depois.
+  sku          String?
+  gradeTamanho String?
+  gradeCor     String?
 
   createdAt DateTime @default(now())
 

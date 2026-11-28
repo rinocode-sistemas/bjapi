@@ -18,6 +18,11 @@ const { extrairEnderecoDoErp, extrairControlaEstoqueDoErp } = require("./erpEmpr
 // (cron de segurança e pedido novo, ver backgroundSync.js). Lança
 // HttpError/BeijaflorApiError; quem chama em background decide se ignora.
 async function sincronizarEmpresaComErp(prisma, empresa, { resetar = false } = {}) {
+  // Canais paralelos: loja com catálogo via API (ERP de terceiro) nunca
+  // sincroniza com o beijaflor — sobrescreveria o que o ERP dela enviou.
+  if (empresa.origemCatalogo === "API") {
+    throw new HttpError(409, "O catálogo desta loja vem de um ERP integrado pela API — não sincroniza com o beijaflor.");
+  }
   if (!empresa.erpLoginCifrado || !empresa.erpSenhaCifrada) {
     throw new HttpError(400, "Salve o login e a senha do beijaflor ERP antes de sincronizar.");
   }

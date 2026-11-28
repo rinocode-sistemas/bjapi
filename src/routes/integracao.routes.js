@@ -12,6 +12,22 @@ const router = Router();
 
 router.use(authenticate, requireRole("ADM"));
 
+// Credenciais/sincronização do beijaflor não existem pra cliente integração
+// (Empresa.origemCatalogo = API) — o catálogo dele vem pela API externa.
+router.use(
+  asyncHandler(async (req, _res, next) => {
+    if (req.method === "GET") return next();
+    const empresa = await prisma.empresa.findUnique({
+      where: { id: req.auth.empresaId },
+      select: { origemCatalogo: true },
+    });
+    if (empresa?.origemCatalogo === "API") {
+      throw new HttpError(409, "Esta loja é cliente integração — não usa credenciais do beijaflor.");
+    }
+    next();
+  }),
+);
+
 async function getEmpresaDoUsuario(req) {
   const empresa = await prisma.empresa.findUnique({ where: { id: req.auth.empresaId } });
   if (!empresa) throw new HttpError(404, "Empresa não encontrada.");

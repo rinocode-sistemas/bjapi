@@ -28,7 +28,12 @@ async function executarComLimite(itens, limite, tarefa) {
 
 async function rodarCicloDeSincronizacao() {
   const empresas = await prisma.empresa.findMany({
-    where: { ativo: true, erpLoginCifrado: { not: null }, erpSenhaCifrada: { not: null } },
+    where: {
+      ativo: true,
+      origemCatalogo: "BEIJAFLOR",
+      erpLoginCifrado: { not: null },
+      erpSenhaCifrada: { not: null },
+    },
     select: { id: true },
   });
   await executarComLimite(empresas, CONCORRENCIA, (empresa) =>

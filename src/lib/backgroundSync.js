@@ -27,6 +27,7 @@ async function sincronizarEmpresaEmBackground(empresaId, motivo) {
   try {
     const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
     if (!empresa || !empresa.erpLoginCifrado || !empresa.erpSenhaCifrada) return;
+    if (empresa.origemCatalogo === "API") return;
 
     const resultado = await sincronizarEmpresaComErp(prisma, empresa);
     console.log(
