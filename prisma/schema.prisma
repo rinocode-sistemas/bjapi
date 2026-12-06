@@ -424,6 +424,12 @@ model GrupoProduto {
 
   disponivel Boolean @default(true)
 
+  // Ordem de exibição na loja, definida pelo lojista no admin — opcional.
+  // Grupos com ordem vêm primeiro (crescente); os sem ordem seguem depois,
+  // em ordem alfabética (o comportamento de sempre). Única por loja — NULL
+  // não conflita no Postgres, então vários grupos podem ficar sem ordem.
+  ordem Int?
+
   categoriasOpcionais CategoriaOpcionalGrupo[]
 
   createdAt DateTime @default(now())
@@ -431,6 +437,7 @@ model GrupoProduto {
 
   @@unique([empresaId, nome])
   @@unique([empresaId, codigo])
+  @@unique([empresaId, ordem])
 }
 
 // Categoria de opcionais configurada localmente pelo lojista para um GRUPO de
@@ -653,6 +660,9 @@ model Pedido {
   enderecoEstado     String?
   bairroId           String?
   bairro             Bairro? @relation(fields: [bairroId], references: [id], onDelete: SetNull)
+
+  // Observação livre do cliente no checkout (entrega ou retirada) — opcional.
+  observacao String? @db.Text
 
   cupomId     String?
   cupom       Cupom?  @relation(fields: [cupomId], references: [id], onDelete: SetNull)

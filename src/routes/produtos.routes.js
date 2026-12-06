@@ -9,6 +9,8 @@ const { imagemValida } = require("../lib/imagemProduto");
 const { sanitizarHtml, paraTextoPuro } = require("../lib/sanitizarHtml");
 const { carregarNotasProdutos, notaDoProduto } = require("../lib/avaliacaoProduto");
 const { carregarGradesDosProdutos } = require("../lib/gradeProduto");
+const { compararGrupos } = require("../lib/ordemGrupos");
+const { paginarPorOrdemDosGrupos } = require("../lib/paginacaoVitrine");
 
 const router = Router();
 
@@ -83,19 +85,34 @@ router.get(
 
     const gruposIndisponiveis = await carregarGruposIndisponiveis(empresa.id);
 
-    const grupos = await prisma.produto.findMany({
-      where: {
-        empresaId: empresa.id,
-        ativo: true,
-        usaNoSite: true,
-        grupoNome: { not: null, notIn: gruposIndisponiveis },
-      },
-      distinct: ["grupoNome"],
-      select: { grupoNome: true },
-      orderBy: { grupoNome: "asc" },
-    });
+    const [grupos, ordens] = await Promise.all([
+      prisma.produto.findMany({
+        where: {
+          empresaId: empresa.id,
+          ativo: true,
+          usaNoSite: true,
+          grupoNome: { not: null, notIn: gruposIndisponiveis },
+        },
+        distinct: ["grupoNome"],
+        select: { grupoNome: true },
+      }),
+      // Ordem definida pelo lojista no admin (GrupoProduto.ordem) — grupo sem
+      // ordem segue em ordem alfabética depois dos ordenados.
+      prisma.grupoProduto.findMany({
+        where: { empresaId: empresa.id, ordem: { not: null } },
+        select: { nome: true, ordem: true },
+      }),
+    ]);
+    const ordemPorNome = new Map(ordens.map((g) => [g.nome, g.ordem]));
 
-    res.json(grupos.map((g) => g.grupoNome).filter(Boolean));
+    res.json(
+      grupos
+        .map((g) => g.grupoNome)
+        .filter(Boolean)
+        .map((nome) => ({ nome, ordem: ordemPorNome.get(nome) ?? null }))
+        .sort(compararGrupos)
+        .map((g) => g.nome),
+    );
   }),
 );
 
@@ -154,8 +171,9 @@ const PRODUTOS_PAGINA_MAXIMA = 40;
 
 // Pública — lista paginada (scroll infinito) de todos os produtos visíveis
 // no site dessa loja, na mesma lógica de preço do admin
-// (resolverPrecoProduto). Paginação por cursor (código do produto) em vez
-// de offset/página, para não degradar conforme a loja cresce.
+// (resolverPrecoProduto). Paginação por cursor (ver
+// paginarPorOrdemDosGrupos) em vez de offset/página, para não degradar
+// conforme a loja cresce.
 router.get(
   "/publico/:slug/produtos",
   asyncHandler(async (req, res) => {
@@ -171,9 +189,6 @@ router.get(
         ? limiteQuery
         : PRODUTOS_PAGINA_PADRAO;
 
-    const cursorCodigo = req.query.cursor != null ? Number(req.query.cursor) : null;
-    const temCursor = cursorCodigo != null && Number.isInteger(cursorCodigo);
-
     const grupo = typeof req.query.grupo === "string" && req.query.grupo.trim() ? req.query.grupo.trim() : null;
     const busca = typeof req.query.busca === "string" && req.query.busca.trim() ? req.query.busca.trim() : null;
 
@@ -187,32 +202,37 @@ router.get(
             .filter((c) => Number.isInteger(c))
         : null;
 
-    const produtos = await prisma.produto.findMany({
-      where: {
-        empresaId: empresa.id,
-        ativo: true,
-        usaNoSite: true,
-        // Comparação sem diferenciar maiúsculas/minúsculas: o grupo mostrado
-        // no client vem normalizado (capitalizarInicial), mas o valor salvo
-        // é exatamente como veio do ERP.
-        ...(grupo ? { grupoNome: { equals: grupo, mode: "insensitive" } } : {}),
-        ...(busca ? { descricao: { contains: busca, mode: "insensitive" } } : {}),
-        ...(codigos ? { codigo: { in: codigos } } : {}),
-        // Mesma ressalva do endpoint de ofertas: grupoNome null nunca deve
-        // ser excluído pelo notIn.
-        ...(gruposIndisponiveis.length > 0
-          ? { OR: [{ grupoNome: null }, { grupoNome: { notIn: gruposIndisponiveis } }] }
-          : {}),
-      },
-      orderBy: { codigo: "asc" },
-      ...(codigos ? {} : { take: limite + 1 }),
-      ...(!codigos && temCursor
-        ? { cursor: { empresaId_codigo: { empresaId: empresa.id, codigo: cursorCodigo } }, skip: 1 }
+    const filtroBase = {
+      empresaId: empresa.id,
+      ativo: true,
+      usaNoSite: true,
+      // Comparação sem diferenciar maiúsculas/minúsculas: o grupo mostrado
+      // no client vem normalizado (capitalizarInicial), mas o valor salvo
+      // é exatamente como veio do ERP.
+      ...(grupo ? { grupoNome: { equals: grupo, mode: "insensitive" } } : {}),
+      ...(busca ? { descricao: { contains: busca, mode: "insensitive" } } : {}),
+      ...(codigos ? { codigo: { in: codigos } } : {}),
+      // Mesma ressalva do endpoint de ofertas: grupoNome null nunca deve
+      // ser excluído pelo notIn.
+      ...(gruposIndisponiveis.length > 0
+        ? { OR: [{ grupoNome: null }, { grupoNome: { notIn: gruposIndisponiveis } }] }
         : {}),
-    });
+    };
 
-    const temMais = !codigos && produtos.length > limite;
-    const pagina = temMais ? produtos.slice(0, limite) : produtos;
+    let pagina;
+    let proximoCursor = null;
+    if (codigos) {
+      pagina = await prisma.produto.findMany({ where: filtroBase, orderBy: { codigo: "asc" } });
+    } else {
+      ({ pagina, proximoCursor } = await paginarPorOrdemDosGrupos({
+        empresaId: empresa.id,
+        filtroBase,
+        gruposIndisponiveis,
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : null,
+        limite,
+        umGrupoSo: Boolean(grupo),
+      }));
+    }
     const mapaNotas = await carregarNotasProdutos(
       prisma,
       empresa.id,
@@ -273,7 +293,7 @@ router.get(
           grade: mapaGrades.get(produto.id) ?? [],
         };
       }),
-      proximoCursor: temMais ? pagina[pagina.length - 1].codigo : null,
+      proximoCursor,
     });
   }),
 );

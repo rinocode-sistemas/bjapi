@@ -56,6 +56,7 @@ const pedidoSchema = z.object({
       estado: z.string().trim().length(2),
     })
     .nullable(),
+  observacao: z.string().trim().max(500, "A observação pode ter no máximo 500 caracteres.").nullable().optional(),
   formaPagamento: z.object({
     codigo: z.string().trim().min(1),
     parcelas: z.number().int().positive(),
@@ -383,6 +384,7 @@ router.post(
           enderecoCidade: data.endereco?.cidade ?? null,
           enderecoEstado: data.endereco?.estado ?? null,
           bairroId: bairro?.id ?? null,
+          observacao: data.observacao || null,
           cupomId: cupom?.id ?? null,
           cupomCodigo: cupom?.codigo ?? null,
           status: empresa.autoAceitarPedidos ? "ACEITO" : "EM_PROCESSAMENTO",
@@ -542,6 +544,61 @@ router.get(
     });
     const unidades = await unidadesDosPedidos(req.auth.empresaId, pedidos);
     res.json(pedidos.map((p) => toAdminPedido(p, unidades)));
+  }),
+);
+
+const PEDIDOS_NOVOS_LIMITE = 20;
+
+// Admin — vigia de pedidos novos, pra notificação no computador e o som de
+// alerta (painel aberto/PWA instalado). Roda a cada poucos segundos em toda
+// tela aberta do admin, então é leve de propósito: só o resumo, sem itens.
+// Sem `aposNumero` (primeira chamada) devolve só o número do último pedido,
+// pra o painel marcar o ponto de partida sem notificar o que já existia.
+// `aguardando` (quantos esperam aceite/recusa) decide se o alarme sonoro
+// continua tocando.
+router.get(
+  "/novos",
+  asyncHandler(async (req, res) => {
+    const empresaId = req.auth.empresaId;
+    const [ultimo, aguardando] = await Promise.all([
+      prisma.pedido.findFirst({
+        where: { empresaId },
+        orderBy: { numero: "desc" },
+        select: { numero: true },
+      }),
+      prisma.pedido.count({ where: { empresaId, status: "EM_PROCESSAMENTO" } }),
+    ]);
+    const ultimoNumero = ultimo?.numero ?? 0;
+
+    const aposNumero = req.query.aposNumero != null ? Number(req.query.aposNumero) : null;
+    if (aposNumero == null || !Number.isInteger(aposNumero) || aposNumero >= ultimoNumero) {
+      res.json({ ultimoNumero, aguardando, pedidos: [] });
+      return;
+    }
+
+    const pedidos = await prisma.pedido.findMany({
+      where: { empresaId, numero: { gt: aposNumero } },
+      orderBy: { numero: "asc" },
+      take: PEDIDOS_NOVOS_LIMITE,
+      select: {
+        id: true,
+        numero: true,
+        status: true,
+        tipoOperacao: true,
+        clienteNome: true,
+        total: true,
+        createdAt: true,
+      },
+    });
+    res.json({
+      ultimoNumero,
+      aguardando,
+      pedidos: pedidos.map((p) => ({
+        ...p,
+        total: p.total.toString(),
+        createdAt: p.createdAt.toISOString(),
+      })),
+    });
   }),
 );
 

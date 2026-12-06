@@ -43,6 +43,7 @@ function toAdminPedido(pedido, unidades = new Map()) {
             estado: pedido.enderecoEstado,
           }
         : null,
+    observacao: pedido.observacao ?? null,
     cupomCodigo: pedido.cupomCodigo,
     nota: pedido.nota,
     comentario: pedido.comentario,

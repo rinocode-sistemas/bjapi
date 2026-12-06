@@ -55,7 +55,12 @@ function montarObservacao(pedido) {
   if (pedido.cupomCodigo) partes.push(`Cupom aplicado: ${pedido.cupomCodigo}`);
   partes.push(pedido.tipoOperacao === "ENTREGA" ? "Entrega" : "Retirada");
   if (pedido.enderecoRua) partes.push(formatarEnderecoParaObservacao(pedido));
-  return partes.join("\n");
+  let texto = partes.join("\n");
+  // Observação digitada pelo cliente no checkout — separada do resto por uma
+  // linha em branco, no formato pedido pela loja ("*Observação*\n -texto").
+  const observacaoCliente = pedido.observacao?.trim();
+  if (observacaoCliente) texto += `\n\n*Observação*\n -${observacaoCliente}`;
+  return texto;
 }
 
 // A API do beijaflor não tem um jeito de mandar os opcionais escolhidos
