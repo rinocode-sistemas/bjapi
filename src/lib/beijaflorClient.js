@@ -8,12 +8,18 @@ class BeijaflorApiError extends Error {}
 // Sem isso, uma chamada pendurada no beijaflor segura a requisição pra
 // sempre (e quem estiver esperando por ela junto).
 const TIMEOUT_MS = 20000;
+// As cargas em massa da sincronização (produtos, clientes, tabelas de preço)
+// demoram bem mais: numa loja com ~9 mil produtos o ERP levou ~27s só pra
+// começar a responder o RetornaTodosProdutos da carga inicial — com 20s a
+// 1ª sincronização nunca terminava. O limite curto continua valendo pro
+// resto (autenticação, envio de pedido), que precisa falhar rápido.
+const TIMEOUT_CARGA_MS = 120000;
 
 // Node's fetch recusa corpo em requisições GET ("Request with GET/HEAD method
 // cannot have body"), mas a API do beijaflor exige GET com corpo em
 // RetornaVendedores — por isso usamos o módulo https puro aqui, que não tem
 // essa restrição.
-function requestJson(urlString, { method, headers, body }) {
+function requestJson(urlString, { method, headers, body, timeoutMs = TIMEOUT_MS }) {
   return new Promise((resolve, reject) => {
     const url = new URL(urlString);
     const payload = body !== undefined ? JSON.stringify(body) : undefined;
@@ -44,7 +50,7 @@ function requestJson(urlString, { method, headers, body }) {
         });
       },
     );
-    req.setTimeout(TIMEOUT_MS, () => {
+    req.setTimeout(timeoutMs, () => {
       req.destroy(new BeijaflorApiError("O beijaflor ERP demorou demais para responder."));
     });
     req.on("error", reject);
@@ -114,6 +120,7 @@ async function retornaTodosProdutos({ token, identificacao, empresaCodigo, confi
   const { status, data } = await requestJson(url, {
     method: "POST",
     headers: { token },
+    timeoutMs: TIMEOUT_CARGA_MS,
     body: {
       identificacao,
       configuracaoinicial: configuracaoInicial ? "true" : "false",
@@ -134,6 +141,7 @@ async function retornaTodosClientes({ token, identificacao, empresaCodigo, confi
   const { status, data } = await requestJson(url, {
     method: "POST",
     headers: { token },
+    timeoutMs: TIMEOUT_CARGA_MS,
     body: {
       identificacao,
       configuracaoinicial: configuracaoInicial ? "true" : "false",
@@ -159,6 +167,7 @@ async function retornaTabelasDePrecoComItens({
   const { status, data } = await requestJson(url, {
     method: "POST",
     headers: { token },
+    timeoutMs: TIMEOUT_CARGA_MS,
     body: {
       identificacao,
       configuracaoinicial: configuracaoInicial ? "true" : "false",
