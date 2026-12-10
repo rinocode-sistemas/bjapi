@@ -678,6 +678,12 @@ model Pedido {
   statusEnvioErp StatusEnvioErp @default(PENDENTE)
   erpPedidoId    String?
   erpErro        String?        @db.Text
+  // Quando o pedido foi faturado no ERP (pelo admin — ver faturarPedidoErp.js
+  // — ou direto no beijaflor, descoberto numa consulta). Null = não faturado.
+  erpFaturadoEm  DateTime?
+  // Tentativas de faturamento pelo painel que chegaram a enviar o Confirmar
+  // ao ERP. No limite (faturarPedidoErp.js), só dá pra faturar direto no ERP.
+  erpFaturamentoTentativas Int @default(0)
 
   // Avaliação do cliente (1 a 5) — não há conta/login no site, então quem
   // sabe o id (cuid, não sequencial/adivinhável) do próprio pedido pode

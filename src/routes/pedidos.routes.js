@@ -6,6 +6,7 @@ const { asyncHandler } = require("../lib/asyncHandler");
 const { carregarTabelaAtivaDaEmpresa, resolverPrecoProduto } = require("../lib/precoResolver");
 const { authenticate, requireRole } = require("../middleware/auth");
 const { enviarPedidoParaErp } = require("../lib/enviarPedidoErp");
+const { consultarFaturamento, faturarPedido } = require("../lib/faturarPedidoErp");
 const { sincronizarEmpresaEmBackground } = require("../lib/backgroundSync");
 const { unidadesDosPedidos, toAdminPedido } = require("../lib/pedidoSerializer");
 const { dispararEventoPedido, EVENTOS } = require("../lib/webhooks");
@@ -880,6 +881,32 @@ router.patch(
 
     const unidades = await unidadesDosPedidos(req.auth.empresaId, [atualizado]);
     res.json(toAdminPedido(atualizado, unidades));
+  }),
+);
+
+// Admin — faturamento do pedido no beijaflor ERP (só loja beijaflor, pedido
+// aceito e já enviado ao ERP). Vai pelo site do ERP com o login/senha da
+// integração — ver lib/faturarPedidoErp.js.
+//
+// Consulta: situação do pedido no ERP, grade de pagamentos e `bloqueio`
+// (motivo pra não faturar, ou null) — a tela mostra isso antes de confirmar.
+router.get(
+  "/:id/faturamento",
+  asyncHandler(async (req, res) => {
+    res.json(await consultarFaturamento(prisma, req.auth.empresaId, req.params.id));
+  }),
+);
+
+// Fatura: 200 faturado · 409 bloqueado (corpo traz `message` + situação no
+// ERP) · 502 recusado/incerto (`incerto: true` = enviado sem confirmação —
+// consultar de novo antes de deixar tentar outra vez). Cada envio ao ERP gasta
+// uma tentativa; esgotadas (`somenteNoErp: true`, 409 nas próximas), o pedido
+// só pode ser faturado direto no ERP.
+router.post(
+  "/:id/faturar",
+  asyncHandler(async (req, res) => {
+    const { http, corpo } = await faturarPedido(prisma, req.auth.empresaId, req.params.id);
+    res.status(http).json(corpo);
   }),
 );
 

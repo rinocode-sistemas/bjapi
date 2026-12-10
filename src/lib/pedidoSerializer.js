@@ -1,4 +1,5 @@
 const prisma = require("./prisma");
+const { LIMITE_TENTATIVAS } = require("./faturarPedidoErp");
 
 // Serialização de pedido compartilhada entre o painel admin
 // (routes/pedidos.routes.js) e a API externa (routes/apiExterna.routes.js).
@@ -23,6 +24,11 @@ function toAdminPedido(pedido, unidades = new Map()) {
     statusEnvioErp: pedido.statusEnvioErp,
     erpPedidoId: pedido.erpPedidoId,
     erpErro: pedido.erpErro,
+    erpFaturadoEm: pedido.erpFaturadoEm ? pedido.erpFaturadoEm.toISOString() : null,
+    erpFaturamentoTentativas: pedido.erpFaturamentoTentativas,
+    // Tentativas de faturar pelo painel esgotadas — só dá pelo ERP.
+    erpFaturarSomenteNoErp:
+      !pedido.erpFaturadoEm && pedido.erpFaturamentoTentativas >= LIMITE_TENTATIVAS,
     tipoOperacao: pedido.tipoOperacao,
     cliente: {
       nome: pedido.clienteNome,
@@ -78,8 +84,17 @@ function toAdminPedido(pedido, unidades = new Map()) {
 // Contrato da API externa e dos webhooks — sem os campos do envio pro
 // beijaflor (canal paralelo, não interessa ao ERP de terceiro).
 function toPedidoExterno(pedido, unidades) {
-  // eslint-disable-next-line no-unused-vars
-  const { statusEnvioErp, erpPedidoId, erpErro, ...resto } = toAdminPedido(pedido, unidades);
+  /* eslint-disable no-unused-vars */
+  const {
+    statusEnvioErp,
+    erpPedidoId,
+    erpErro,
+    erpFaturadoEm,
+    erpFaturamentoTentativas,
+    erpFaturarSomenteNoErp,
+    ...resto
+  } = toAdminPedido(pedido, unidades);
+  /* eslint-enable no-unused-vars */
   return { ...resto, updatedAt: pedido.updatedAt.toISOString() };
 }
 
