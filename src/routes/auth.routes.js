@@ -20,7 +20,7 @@ function hashToken(token) {
 }
 
 const loginSchema = z.object({
-  escopo: z.enum(["superadmin", "admin"]),
+  escopo: z.enum(["superadmin", "admin", "ficha"]),
   slug: z.string().trim().min(1).optional(),
   usuario: z.string().trim().min(1),
   senha: z.string().min(1),
@@ -29,6 +29,9 @@ const loginSchema = z.object({
 const rolesByEscopo = {
   superadmin: ["SUPER"],
   admin: ["ADM", "USUARIO"],
+  // App Beijaflorficha: o lojista entra com o mesmo usuário do painel, sem
+  // slug (o username já é único), e as rotas /api/ficha exigem ADM.
+  ficha: ["ADM"],
 };
 
 function toPublicUsuario(usuario) {

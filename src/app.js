@@ -21,6 +21,7 @@ const pedidosRoutes = require("./routes/pedidos.routes");
 const contatoRoutes = require("./routes/contato.routes");
 const apiTokensRoutes = require("./routes/apiTokens.routes");
 const apiExternaRoutes = require("./routes/apiExterna.routes");
+const fichaRoutes = require("./routes/ficha.routes");
 const { errorHandler } = require("./middleware/errorHandler");
 
 const app = express();
@@ -59,6 +60,8 @@ app.use("/api/cupons", cuponsRoutes);
 app.use("/api/cnpj", cnpjRoutes);
 app.use("/api/pedidos", pedidosRoutes);
 app.use("/api/contato", contatoRoutes);
+// Ficha técnica, produção e formação de preço (app Beijaflorficha).
+app.use("/api/ficha", fichaRoutes);
 // API externa pra ERPs de terceiros — autenticada por ApiToken (superadmin).
 app.use("/api/v1", apiExternaRoutes);
 

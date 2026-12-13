@@ -157,6 +157,13 @@ model Empresa {
   tamanhos      Tamanho[]
   cores         Cor[]
   produtoGrades ProdutoGrade[]
+
+  // Ficha técnica (app Beijaflorficha) — tabelas à parte, ver o fim do arquivo.
+  fichaCustoImportacoes FichaCustoImportacao[]
+  fichaCustoProdutos    FichaCustoProduto[]
+  fichaParametrosPreco  FichaParametrosPreco?
+  fichasTecnicas        FichaTecnica[]
+  fichaProducoes        FichaProducao[]
 }
 
 // Token de acesso pra ERPs/sistemas de terceiros consumirem a API externa
@@ -808,4 +815,174 @@ model Usuario {
   // apenas no link do e-mail e nunca é persistido.
   resetSenhaTokenHash String?   @unique
   resetSenhaExpiraEm  DateTime?
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Ficha técnica, produção e formação de preço (app Beijaflorficha)
+//
+// Tabelas à parte das da loja: nada aqui é lido pela vitrine, pelo pedido
+// nem pela sincronização com o ERP, e nada aqui escreve no ERP. Produção é
+// histórico de custo e rendimento (não movimenta estoque) e o preço
+// sugerido é só referência ao lado do preço de venda do ERP.
+// ─────────────────────────────────────────────────────────────────────────
+
+// Cada importação do relatório "Produtos - Dados Fiscais" do beijaflor ERP
+// (exportado em .xls), de onde vem o custo — a API de mobilidade não traz.
+model FichaCustoImportacao {
+  id            String   @id @default(cuid())
+  empresaId     String
+  empresa       Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  arquivoNome   String
+  // "Emissão: 12/12/2026-10:29" do cabeçalho do relatório, como veio.
+  emitidoEm     String?
+  totalProdutos Int
+  novos         Int
+  atualizados   Int
+  usuarioId     String?
+  createdAt     DateTime @default(now())
+
+  @@index([empresaId, createdAt])
+}
+
+// Catálogo de custos: uma linha por produto do ERP, sobrescrita a cada
+// importação (a produção congela o custo do dia, então o histórico não muda
+// junto). Produto que sai do relatório continua aqui com o último custo.
+model FichaCustoProduto {
+  id           String   @id @default(cuid())
+  empresaId    String
+  empresa      Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  codigo       Int
+  descricao    String
+  unidade      String
+  codigoBarras String?
+  grupo        String?
+  subgrupo     String?
+  custo        Decimal  @db.Decimal(14, 4)
+  venda        Decimal  @db.Decimal(14, 4)
+  importacaoId String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([empresaId, codigo])
+  @@index([empresaId, descricao])
+}
+
+// Percentuais padrão da loja para formar o preço (todos sobre o preço de
+// venda). Cada ficha pode sobrepor qualquer um deles.
+model FichaParametrosPreco {
+  empresaId        String   @id
+  empresa          Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  impostosPct      Decimal  @default(0) @db.Decimal(6, 3)
+  cartaoPct        Decimal  @default(0) @db.Decimal(6, 3)
+  comissaoPct      Decimal  @default(0) @db.Decimal(6, 3)
+  outrasPct        Decimal  @default(0) @db.Decimal(6, 3)
+  despesasAdmPct   Decimal  @default(0) @db.Decimal(6, 3)
+  margemPct        Decimal  @default(0) @db.Decimal(6, 3)
+  // Base da ajuda de cálculo das despesas administrativas
+  // (despesas fixas do mês ÷ faturamento do mês) — só referência.
+  despesasFixasMes Decimal? @db.Decimal(14, 2)
+  faturamentoMes   Decimal? @db.Decimal(14, 2)
+  updatedAt        DateTime @updatedAt
+}
+
+// Uma ficha por produto final. Unidade (cachorro-quente: rende 1 UN) e
+// lote (pão: rende 200 UN) usam o mesmo modelo — na produção informa-se
+// quantos lotes foram feitos.
+model FichaTecnica {
+  id                String   @id @default(cuid())
+  empresaId         String
+  empresa           Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  produtoCodigo     Int
+  // Descrição do produto final quando a ficha foi gravada — a ficha continua
+  // legível mesmo se o produto sair do relatório de custos.
+  nome              String
+  rendimento        Decimal  @db.Decimal(14, 4)
+  unidadeRendimento String
+  observacoes       String?  @db.Text
+  // Percentuais desta ficha; null = usa o padrão da loja.
+  impostosPct       Decimal? @db.Decimal(6, 3)
+  cartaoPct         Decimal? @db.Decimal(6, 3)
+  comissaoPct       Decimal? @db.Decimal(6, 3)
+  outrasPct         Decimal? @db.Decimal(6, 3)
+  despesasAdmPct    Decimal? @db.Decimal(6, 3)
+  margemPct         Decimal? @db.Decimal(6, 3)
+  // Ficha com produção não é excluída (o histórico aponta pra ela): é desativada.
+  ativo             Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  itens     FichaTecnicaItem[]
+  producoes FichaProducao[]
+
+  @@unique([empresaId, produtoCodigo])
+}
+
+// Insumo da ficha. `quantidade` está na unidade da receita (`unidade`); o
+// custo está na unidade do ERP (`unidadeErp`); `fatorConversao` diz quantas
+// unidades da receita cabem em 1 unidade do ERP (KG→G = 1000, CX→UN = 12).
+// Custo do item = quantidade ÷ fatorConversao × custo por unidade do ERP.
+model FichaTecnicaItem {
+  id             String       @id @default(cuid())
+  fichaId        String
+  ficha          FichaTecnica @relation(fields: [fichaId], references: [id], onDelete: Cascade)
+  ordem          Int
+  // Código do produto no ERP (catálogo de custos) ou null = item avulso
+  // (gás, embalagem avulsa, mão de obra), com custo digitado.
+  produtoCodigo  Int?
+  descricao      String
+  unidadeErp     String
+  quantidade     Decimal      @db.Decimal(14, 4)
+  unidade        String
+  fatorConversao Decimal      @db.Decimal(14, 6)
+  // Custo por unidade do ERP digitado: obrigatório no avulso; no item do
+  // catálogo, quando preenchido, vale no lugar do custo importado.
+  custoManual    Decimal?     @db.Decimal(14, 4)
+
+  @@index([fichaId, ordem])
+}
+
+// Produção realizada a partir de uma ficha, com o custo do dia congelado.
+model FichaProducao {
+  id                  String       @id @default(cuid())
+  empresaId           String
+  empresa             Empresa      @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  fichaId             String
+  ficha               FichaTecnica @relation(fields: [fichaId], references: [id], onDelete: NoAction)
+  produtoCodigo       Int
+  nome                String
+  // Só o dia da produção (sem hora/fuso).
+  data                DateTime     @db.Date
+  lotes               Decimal      @db.Decimal(10, 3)
+  unidade             String
+  // rendimento da ficha × lotes
+  quantidadePrevista  Decimal      @db.Decimal(14, 4)
+  quantidadeProduzida Decimal      @db.Decimal(14, 4)
+  custoPrevisto       Decimal      @db.Decimal(14, 4)
+  custoReal           Decimal      @db.Decimal(14, 4)
+  observacoes         String?      @db.Text
+  usuarioId           String?
+  createdAt           DateTime     @default(now())
+
+  itens FichaProducaoItem[]
+
+  @@index([empresaId, data])
+  @@index([fichaId, data])
+}
+
+model FichaProducaoItem {
+  id                 String        @id @default(cuid())
+  producaoId         String
+  producao           FichaProducao @relation(fields: [producaoId], references: [id], onDelete: Cascade)
+  ordem              Int
+  produtoCodigo      Int?
+  descricao          String
+  unidade            String
+  unidadeErp         String
+  fatorConversao     Decimal       @db.Decimal(14, 6)
+  // Custo por unidade do ERP no dia da produção.
+  custoUnitario      Decimal       @db.Decimal(14, 4)
+  quantidadePrevista Decimal       @db.Decimal(14, 4)
+  quantidadeReal     Decimal       @db.Decimal(14, 4)
+
+  @@index([producaoId, ordem])
 }
