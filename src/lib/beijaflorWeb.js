@@ -1,4 +1,5 @@
 const { decrypt } = require("./crypto");
+const { HttpError } = require("./httpError");
 
 // Cliente do SITE do beijaflor ERP (app.beijaflorerp.com.br) — o mesmo que o
 // lojista usa no navegador, não a API de mobilidade (beijaflorClient.js).
@@ -200,4 +201,80 @@ function comSessaoDaEmpresa(empresa, fn) {
   });
 }
 
-module.exports = { ajax, comSessaoDaEmpresa, decodeHtml, BeijaflorWebError, SessaoExpirada };
+// Erros de comunicação com o ERP viram 502 com a mensagem — o admin precisa
+// ver o motivo, não um "erro interno".
+function erroDoErp(err) {
+  if (err instanceof HttpError) return err;
+  if (err?.name === "TimeoutError") {
+    return new HttpError(502, "O beijaflor ERP demorou demais para responder.");
+  }
+  if (err instanceof BeijaflorWebError) return new HttpError(502, err.message);
+  // fetch sem resposta (DNS, conexão recusada...).
+  if (err instanceof TypeError && /fetch failed/i.test(err.message)) {
+    return new HttpError(502, "Não foi possível conectar ao beijaflor ERP.");
+  }
+  return err; // erro nosso (banco etc.): segue pro errorHandler
+}
+
+// ── Relatórios ───────────────────────────────────────────────────────
+
+const TELA_PRODUTOS_FISCAL = "/Relatorios/Listas/ProdutosFiscal";
+// Assinatura OLE2 do .xls (BIFF8) que o relatório gera.
+const ASSINATURA_XLS = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+
+// Redirecionamento numa tela: pro login é sessão caída (dá pra repetir);
+// pra outro lugar, o usuário do ERP não tem acesso à tela.
+async function redirecionamentoDaTela(res, nome) {
+  await res.arrayBuffer().catch(() => {});
+  const destino = res.headers.get("location") ?? "";
+  if (/\/Site\/Entrar/i.test(destino)) throw new SessaoExpirada();
+  throw new BeijaflorWebError(
+    `O usuário do beijaflor ERP não conseguiu abrir o relatório ${nome}. Verifique se ele tem acesso a essa tela.`,
+  );
+}
+
+// Relatório "Produtos - Dados Fiscais" (Relatórios › Listas) em .xls, com
+// custo e venda de todos os produtos — o mesmo arquivo do "Exportar para
+// Excel" da tela, que só envia o formulário da própria tela com
+// tipoArquivo=xls e os filtros vazios. Só leitura no ERP.
+async function baixarRelatorioProdutosFiscal(sessao) {
+  const nome = "Produtos - Dados Fiscais";
+  const tela = await req(sessao.cookies, TELA_PRODUTOS_FISCAL);
+  if (tela.status >= 300 && tela.status < 400) await redirecionamentoDaTela(tela, nome);
+  if (tela.status !== 200) {
+    await tela.arrayBuffer().catch(() => {});
+    throw new BeijaflorWebError(`A tela do relatório ${nome} retornou HTTP ${tela.status}.`);
+  }
+  const body = new URLSearchParams({
+    __RequestVerificationToken: tokenDe(await tela.text()),
+    tipoArquivo: "xls",
+    GrupoDeProdutoCodigo: "",
+    SubGrupoDeProdutoCodigo: "",
+    CSOSN: "",
+    NCMCodigo: "",
+  });
+  const res = await req(sessao.cookies, TELA_PRODUTOS_FISCAL, {
+    method: "POST",
+    body,
+    timeoutMs: 120000,
+    headers: { Referer: BASE_URL + TELA_PRODUTOS_FISCAL },
+  });
+  if (res.status >= 300 && res.status < 400) await redirecionamentoDaTela(res, nome);
+  const arquivo = Buffer.from(await res.arrayBuffer());
+  if (res.status !== 200 || !arquivo.subarray(0, 8).equals(ASSINATURA_XLS)) {
+    throw new BeijaflorWebError(
+      `O beijaflor ERP não devolveu o relatório ${nome} em Excel (HTTP ${res.status}, ${res.headers.get("content-type") ?? "sem tipo"}).`,
+    );
+  }
+  return arquivo;
+}
+
+module.exports = {
+  ajax,
+  baixarRelatorioProdutosFiscal,
+  comSessaoDaEmpresa,
+  decodeHtml,
+  erroDoErp,
+  BeijaflorWebError,
+  SessaoExpirada,
+};

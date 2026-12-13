@@ -3,6 +3,7 @@ const {
   ajax,
   comSessaoDaEmpresa,
   decodeHtml,
+  erroDoErp,
   BeijaflorWebError,
   SessaoExpirada,
 } = require("./beijaflorWeb");
@@ -351,21 +352,6 @@ function comoFaturado(pedido) {
 }
 
 // ── Pedido da loja ───────────────────────────────────────────────────
-
-// Erros de comunicação com o ERP viram 502 com a mensagem — o admin precisa
-// ver o motivo, não um "erro interno".
-function erroDoErp(err) {
-  if (err instanceof HttpError) return err;
-  if (err?.name === "TimeoutError") {
-    return new HttpError(502, "O beijaflor ERP demorou demais para responder.");
-  }
-  if (err instanceof BeijaflorWebError) return new HttpError(502, err.message);
-  // fetch sem resposta (DNS, conexão recusada...).
-  if (err instanceof TypeError && /fetch failed/i.test(err.message)) {
-    return new HttpError(502, "Não foi possível conectar ao beijaflor ERP.");
-  }
-  return err; // erro nosso (banco etc.): segue pro errorHandler
-}
 
 // Valida o pedido da loja e devolve o número dele no ERP.
 async function carregarPedido(prisma, empresaId, pedidoId) {

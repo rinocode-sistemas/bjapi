@@ -5,10 +5,12 @@ const { HttpError } = require("../lib/httpError");
 const { asyncHandler } = require("../lib/asyncHandler");
 const { authenticate, requireRole } = require("../middleware/auth");
 const { upsertEmLote } = require("../lib/upsertLote");
+const { baixarRelatorioProdutosFiscal, comSessaoDaEmpresa, erroDoErp } = require("../lib/beijaflorWeb");
 
 // Ficha técnica, produção e formação de preço — usado pelo app Beijaflorficha.
-// Só lê e grava as tabelas Ficha* (ver o fim do schema.prisma): não toca no
-// catálogo da loja nem no ERP. Os cálculos de exibição (custo por unidade,
+// Só grava nas tabelas Ficha* (ver o fim do schema.prisma): não toca no
+// catálogo da loja. No ERP, só baixa o relatório de custos (somente leitura,
+// com o login do site da integração). Os cálculos de exibição (custo por unidade,
 // preço sugerido, margem) ficam no app; aqui só o que precisa ser confiável:
 // validar a ficha e congelar o custo do dia na produção.
 
@@ -65,21 +67,27 @@ router.get(
   asyncHandler(async (req, res) => {
     const empresaId = empresaIdDe(req);
     const [empresa, ultimaImportacao, produtosComCusto] = await Promise.all([
-      prisma.empresa.findUnique({
-        where: { id: empresaId },
-        select: { id: true, nome: true, nomeLoja: true, slug: true },
-      }),
+      prisma.empresa.findUnique({ where: { id: empresaId } }),
       prisma.fichaCustoImportacao.findFirst({ where: { empresaId }, orderBy: { createdAt: "desc" } }),
       prisma.fichaCustoProduto.count({ where: { empresaId } }),
     ]);
     if (!empresa) throw new HttpError(404, "Empresa não encontrada.");
     res.json({
       empresa: { id: empresa.id, nome: empresa.nomeLoja || empresa.nome, slug: empresa.slug },
+      erpDisponivel: erpDisponivel(empresa),
       ultimaImportacao,
       produtosComCusto,
     });
   }),
 );
+
+// O relatório de custos sai do site do beijaflor ERP com o login/senha da
+// integração da loja.
+function erpDisponivel(empresa) {
+  return (
+    empresa.origemCatalogo === "BEIJAFLOR" && Boolean(empresa.erpLoginCifrado && empresa.erpSenhaCifrada)
+  );
+}
 
 // ── Custos importados ────────────────────────────────────────────────
 
@@ -118,6 +126,33 @@ router.get(
     ]);
 
     res.json({ itens: itens.map(serializarProdutoCusto), total, pagina, porPagina });
+  }),
+);
+
+// Baixa o relatório "Produtos - Dados Fiscais" do ERP e devolve o .xls como
+// veio. Não grava nada: o app lê o arquivo, mostra a prévia e só então envia
+// os produtos em POST /custos/importacoes, igual ao arquivo exportado à mão.
+router.get(
+  "/custos/relatorio-erp",
+  asyncHandler(async (req, res) => {
+    const empresaId = empresaIdDe(req);
+    const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
+    if (!empresa) throw new HttpError(404, "Empresa não encontrada.");
+    if (!erpDisponivel(empresa)) {
+      throw new HttpError(409, "Loja sem login do site do beijaflor ERP configurado na integração.");
+    }
+    let arquivo;
+    try {
+      arquivo = await comSessaoDaEmpresa(empresa, baixarRelatorioProdutosFiscal);
+    } catch (err) {
+      throw erroDoErp(err);
+    }
+    res.set({
+      "Content-Type": "application/vnd.ms-excel",
+      "Content-Disposition": 'attachment; filename="produtos-dados-fiscais.xls"',
+      "Cache-Control": "no-store",
+    });
+    res.send(arquivo);
   }),
 );
 
