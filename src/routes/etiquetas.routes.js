@@ -15,7 +15,23 @@ const { authenticate, requireRole } = require("../middleware/auth");
 const router = Router();
 router.use(authenticate, requireRole("ADM"));
 
-const CAMPOS = ["sku", "barra", "barraSemNumero", "unidade", "descricao", "preco", "label1", "label2", "logo"];
+const CAMPOS = [
+  "sku",
+  "barra",
+  "barraSemNumero",
+  "unidade",
+  "descricao",
+  "preco",
+  // Preço de venda + acréscimo (R$ ou %), ex.: o preço no cartão.
+  "precoCartao",
+  // Preço promocional do produto (+ acréscimo opcional); sem promoção, em branco.
+  "promocao",
+  "label1",
+  "label2",
+  "label3",
+  "label4",
+  "logo",
+];
 
 // Os 4 modelos prontos (os mesmos do RinoErp), criados na primeira listagem
 // de cada loja.
@@ -106,7 +122,18 @@ const zCampo = z.object({
   fonte: z.number().min(4, "Fonte de 4 a 150 pt.").max(150, "Fonte de 4 a 150 pt."),
   estilo: z.enum(["normal", "negrito", "italico"]),
   alinhamento: z.enum(["esquerda", "centro", "direita"]),
-  texto: z.string().trim().max(120, "Texto do label com até 120 caracteres.").optional(),
+  // Texto livre: pode ter quebras de linha.
+  texto: z.string().trim().max(200, "Texto livre com até 200 caracteres.").optional(),
+  // Código de barras: EAN-13/EAN-8 (o código de produto) ou Code 128.
+  tipoBarra: z.enum(["ean", "code128"]).optional(),
+  // Preço no cartão: o acréscimo sobre o preço de venda.
+  acrescimo: z
+    .number({ error: "Acréscimo inválido." })
+    .min(0, "Acréscimo inválido.")
+    .max(99999, "Acréscimo inválido.")
+    .transform(duasCasas)
+    .optional(),
+  acrescimoTipo: z.enum(["valor", "percentual"]).optional(),
 });
 
 const modeloSchema = z
