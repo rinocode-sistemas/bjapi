@@ -11,6 +11,7 @@ const { carregarNotasProdutos, notaDoProduto } = require("../lib/avaliacaoProdut
 const { carregarGradesDosProdutos } = require("../lib/gradeProduto");
 const { compararGrupos } = require("../lib/ordemGrupos");
 const { paginarPorOrdemDosGrupos } = require("../lib/paginacaoVitrine");
+const { MULTIPLO_VENDA_MAXIMO, multiploDoProduto } = require("../lib/multiploVenda");
 
 const router = Router();
 
@@ -160,6 +161,7 @@ router.get(
           precoFinal: precoFinal.toString(),
           temDesconto: Number(precoFinal) < Number(produto.precoNormal),
           destaque: produto.destaque,
+          multiploVenda: multiploDoProduto(produto),
         };
       }),
     );
@@ -291,6 +293,8 @@ router.get(
           // Variações (tamanho/cor) — mesma regra dos opcionais: só na busca
           // por lista fechada de códigos (carrinho/favoritos).
           grade: mapaGrades.get(produto.id) ?? [],
+          // "Vende de N em N" (fardo, caixa) — 1 = qualquer quantidade.
+          multiploVenda: multiploDoProduto(produto),
         };
       }),
       proximoCursor,
@@ -361,6 +365,8 @@ router.get(
       opcionaisGrupo: produto.grupoNome ? mapaOpcionaisGrupo.get(produto.grupoNome) ?? [] : [],
       // Variações (tamanho/cor) — vazio = produto sem grade.
       grade: mapaGrades.get(produto.id) ?? [],
+      // "Vende de N em N" (fardo, caixa) — 1 = qualquer quantidade.
+      multiploVenda: multiploDoProduto(produto),
     });
   }),
 );
@@ -436,6 +442,7 @@ router.get(
           precoNormal: produto.precoNormal.toString(),
           precoFinal: precoFinal.toString(),
           temDesconto: Number(precoFinal) < Number(produto.precoNormal),
+          multiploVenda: multiploDoProduto(produto),
         };
       }),
     );
@@ -475,6 +482,8 @@ function toPublicProduto(produto, tabelaAtiva) {
     ativo: produto.ativo,
     usaNoSite: produto.usaNoSite,
     imagens: [produto.imagem1, produto.imagem2, produto.imagem3].map(imagemValida).filter(Boolean),
+    // "Vende de N em N" no site — null = qualquer quantidade.
+    multiploVenda: produto.multiploVenda,
   };
 }
 
@@ -498,7 +507,22 @@ router.patch(
     const codigo = Number(req.params.codigo);
     if (!Number.isInteger(codigo)) throw new HttpError(400, "Código de produto inválido.");
 
-    const { usaNoSite } = z.object({ usaNoSite: z.boolean() }).parse(req.body);
+    const { usaNoSite, multiploVenda } = z
+      .object({
+        usaNoSite: z.boolean().optional(),
+        // "Vende de N em N" no site — null (ou 1) = qualquer quantidade.
+        multiploVenda: z
+          .number()
+          .int("O múltiplo de venda precisa ser um número inteiro.")
+          .min(1, "O múltiplo de venda precisa ser maior que zero.")
+          .max(MULTIPLO_VENDA_MAXIMO, `O múltiplo de venda pode ir no máximo até ${MULTIPLO_VENDA_MAXIMO}.`)
+          .nullable()
+          .optional(),
+      })
+      .refine((d) => d.usaNoSite !== undefined || d.multiploVenda !== undefined, {
+        message: "Nada para atualizar.",
+      })
+      .parse(req.body);
     const produto = await prisma.produto.findUnique({
       where: { empresaId_codigo: { empresaId: req.auth.empresaId, codigo } },
     });
@@ -506,7 +530,13 @@ router.patch(
 
     const atualizado = await prisma.produto.update({
       where: { id: produto.id },
-      data: { usaNoSite },
+      data: {
+        ...(usaNoSite !== undefined ? { usaNoSite } : {}),
+        // 1 é o mesmo que sem regra — grava null.
+        ...(multiploVenda !== undefined
+          ? { multiploVenda: multiploVenda != null && multiploVenda > 1 ? multiploVenda : null }
+          : {}),
+      },
     });
 
     const empresa = await getEmpresaDoUsuario(req);

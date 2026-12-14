@@ -10,6 +10,7 @@ const { consultarFaturamento, faturarPedido } = require("../lib/faturarPedidoErp
 const { sincronizarEmpresaEmBackground } = require("../lib/backgroundSync");
 const { unidadesDosPedidos, toAdminPedido } = require("../lib/pedidoSerializer");
 const { dispararEventoPedido, EVENTOS } = require("../lib/webhooks");
+const { multiploDoProduto, quantidadeRespeitaMultiplo } = require("../lib/multiploVenda");
 
 const router = Router();
 
@@ -204,6 +205,18 @@ router.post(
       if (!produto) {
         throw new HttpError(400, `Um dos produtos do carrinho não está mais disponível (código ${item.codigo}).`);
       }
+
+      // Múltiplo de venda ("vende de N em N", ex.: fardo com 6) — a loja já
+      // só deixa escolher múltiplos; aqui é a garantia (carrinho de antes da
+      // regra, regra alterada no meio da compra, chamada direta à API).
+      const multiplo = multiploDoProduto(produto);
+      if (!quantidadeRespeitaMultiplo(item.quantidade, multiplo)) {
+        throw new HttpError(
+          400,
+          `"${produto.descricao}" é vendido de ${multiplo} em ${multiplo} — ajuste a quantidade no carrinho.`,
+        );
+      }
+
       const { precoFinal } = resolverPrecoProduto(produto, tabelaAtiva);
 
       // Variação da grade — produto com grade exige uma variação dele mesmo.

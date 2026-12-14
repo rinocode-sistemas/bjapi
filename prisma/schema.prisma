@@ -164,6 +164,12 @@ model Empresa {
   fichaParametrosPreco  FichaParametrosPreco?
   fichasTecnicas        FichaTecnica[]
   fichaProducoes        FichaProducao[]
+
+  // Etiquetas de produto (admin → Modelos de etiqueta). Os 4 modelos prontos
+  // são criados uma única vez por loja, na primeira listagem — a flag evita
+  // que voltem depois de o lojista excluí-los.
+  modelosEtiqueta        ModeloEtiqueta[]
+  modelosEtiquetaCriados Boolean          @default(false)
 }
 
 // Token de acesso pra ERPs/sistemas de terceiros consumirem a API externa
@@ -310,6 +316,12 @@ model Produto {
   ativo     Boolean @default(true)
   usaNoSite Boolean @default(true)
   destaque  Boolean @default(false)
+
+  // Múltiplo de venda no site ("vende de N em N", ex.: refrigerante 2L só em
+  // fardo com 6), definido pelo lojista no admin — null = qualquer
+  // quantidade. Só vale no site: a loja física/PDV vende avulso pelo ERP, e a
+  // sincronização nunca toca nesta coluna.
+  multiploVenda Int?
 
   imagem1 String?
   imagem2 String?
@@ -985,4 +997,32 @@ model FichaProducaoItem {
   quantidadeReal     Decimal       @db.Decimal(14, 4)
 
   @@index([producaoId, ordem])
+}
+
+// Modelo de etiqueta de produto (portado do RinoErp): a folha, a etiqueta, o
+// espaçamento e as margens, em mm, e o desenho — `campos` é a lista dos campos
+// posicionados na etiqueta ({ campo, x, y, largura, altura?, fonte, estilo,
+// alinhamento, texto? }, ver src/routes/etiquetas.routes.js). Colunas e
+// linhas por folha são calculadas na tela; o PDF é montado no navegador.
+model ModeloEtiqueta {
+  id        String  @id @default(cuid())
+  empresaId String
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  descricao        String
+  folhaLargura     Float
+  folhaAltura      Float
+  etiquetaLargura  Float
+  etiquetaAltura   Float
+  espacoHorizontal Float   @default(0)
+  espacoVertical   Float   @default(0)
+  margemSuperior   Float   @default(0)
+  margemEsquerda   Float   @default(0)
+  campos           Json    @default("[]")
+  ativo            Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([empresaId, descricao])
 }
