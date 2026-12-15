@@ -51,10 +51,28 @@ function serializarProdutoCusto(p) {
   };
 }
 
+// Percentuais que a loja inclui além dos fixos (frete, royalties…), gravados em
+// JSON. O que não tiver o formato esperado fica de fora.
+function lerAdicionais(json) {
+  if (!Array.isArray(json)) return [];
+  return json
+    .filter((a) => a && typeof a.id === "string" && typeof a.nome === "string" && Number.isFinite(Number(a.pct)))
+    .map((a) => ({ id: a.id, nome: a.nome, pct: Number(a.pct), tipo: a.tipo === "fixa" ? "fixa" : "variavel" }));
+}
+
+// Valores próprios da ficha para os adicionais ({ id: pct }).
+function lerAdicionaisFicha(json) {
+  if (!json || typeof json !== "object" || Array.isArray(json)) return {};
+  return Object.fromEntries(
+    Object.entries(json).filter(([, v]) => typeof v === "number" && Number.isFinite(v)),
+  );
+}
+
 async function carregarParametros(empresaId) {
   const p = await prisma.fichaParametrosPreco.findUnique({ where: { empresaId } });
   return {
     ...Object.fromEntries(PCTS.map((k) => [k, p ? num(p[k]) : 0])),
+    pctsAdicionais: lerAdicionais(p?.pctsAdicionais),
     despesasFixasMes: p ? num(p.despesasFixasMes) : null,
     faturamentoMes: p ? num(p.faturamentoMes) : null,
   };
@@ -276,14 +294,34 @@ router.post(
 const pctObrigatorio = z.number().finite().min(0).max(99.999);
 const valorOpcional = z.number().finite().min(0).max(1e12).nullable().optional();
 
+const MAX_ADICIONAIS = 20;
+
+const adicionalSchema = z.object({
+  id: z.string().trim().min(1).max(40),
+  nome: z.string().trim().min(1, "Informe o nome de cada percentual adicional.").max(60),
+  pct: pctObrigatorio,
+  tipo: z.enum(["variavel", "fixa"]),
+});
+
 const parametrosSchema = z.object({
   ...Object.fromEntries(PCTS.map((k) => [k, pctObrigatorio])),
+  pctsAdicionais: z
+    .array(adicionalSchema)
+    .max(MAX_ADICIONAIS, `No máximo ${MAX_ADICIONAIS} percentuais adicionais.`)
+    .optional()
+    .default([])
+    .refine((l) => new Set(l.map((a) => a.id)).size === l.length, "Percentual adicional repetido.")
+    .refine(
+      (l) => new Set(l.map((a) => a.nome.toLocaleLowerCase("pt-BR"))).size === l.length,
+      "Dois percentuais adicionais com o mesmo nome.",
+    ),
   despesasFixasMes: valorOpcional,
   faturamentoMes: valorOpcional,
 });
 
-function exigirSomaValida(pcts) {
-  const soma = PCTS.reduce((s, k) => s + (pcts[k] ?? 0), 0);
+// `adicionais`: os valores (em %) dos percentuais adicionais que valem.
+function exigirSomaValida(pcts, adicionais = []) {
+  const soma = PCTS.reduce((s, k) => s + (pcts[k] ?? 0), 0) + adicionais.reduce((s, v) => s + v, 0);
   if (soma >= 100) {
     throw new HttpError(
       400,
@@ -304,9 +342,10 @@ router.put(
   asyncHandler(async (req, res) => {
     const empresaId = empresaIdDe(req);
     const dados = parametrosSchema.parse(req.body);
-    exigirSomaValida(dados);
+    exigirSomaValida(dados, dados.pctsAdicionais.map((a) => a.pct));
     const valores = {
       ...Object.fromEntries(PCTS.map((k) => [k, dados[k]])),
+      pctsAdicionais: dados.pctsAdicionais,
       despesasFixasMes: dados.despesasFixasMes ?? null,
       faturamentoMes: dados.faturamentoMes ?? null,
     };
@@ -332,6 +371,7 @@ function serializarFicha(ficha, catalogo) {
     observacoes: ficha.observacoes,
     ativo: ficha.ativo,
     ...Object.fromEntries(PCTS.map((k) => [k, num(ficha[k])])),
+    pctsAdicionais: lerAdicionaisFicha(ficha.pctsAdicionais),
     createdAt: ficha.createdAt,
     updatedAt: ficha.updatedAt,
     produto: produto ? serializarProdutoCusto(produto) : null,
@@ -457,6 +497,11 @@ const fichaSchema = z.object({
   observacoes: z.string().max(5000).nullable().optional(),
   ativo: z.boolean().optional().default(true),
   ...Object.fromEntries(PCTS.map((k) => [k, pctFicha])),
+  pctsAdicionais: z
+    .record(z.string().max(40), pctObrigatorio)
+    .optional()
+    .default({})
+    .refine((r) => Object.keys(r).length <= MAX_ADICIONAIS, "Percentuais adicionais demais."),
   itens: z.array(itemFichaSchema).max(300),
 });
 
@@ -473,7 +518,14 @@ async function prepararFicha(empresaId, dados) {
   }
 
   const padrao = await carregarParametros(empresaId);
-  exigirSomaValida(Object.fromEntries(PCTS.map((k) => [k, dados[k] ?? padrao[k]])));
+  // Valor próprio só dos adicionais que a loja ainda tem (os apagados saem da ficha).
+  const adicionaisProprios = Object.fromEntries(
+    padrao.pctsAdicionais.filter((a) => dados.pctsAdicionais[a.id] !== undefined).map((a) => [a.id, dados.pctsAdicionais[a.id]]),
+  );
+  exigirSomaValida(
+    Object.fromEntries(PCTS.map((k) => [k, dados[k] ?? padrao[k]])),
+    padrao.pctsAdicionais.map((a) => adicionaisProprios[a.id] ?? a.pct),
+  );
 
   const itens = dados.itens.map((item, ordem) => {
     const base = {
@@ -515,6 +567,7 @@ async function prepararFicha(empresaId, dados) {
       observacoes: dados.observacoes || null,
       ativo: dados.ativo,
       ...Object.fromEntries(PCTS.map((k) => [k, dados[k] ?? null])),
+      pctsAdicionais: adicionaisProprios,
     },
     itens,
   };

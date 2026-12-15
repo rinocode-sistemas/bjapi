@@ -894,6 +894,9 @@ model FichaParametrosPreco {
   // (despesas fixas do mês ÷ faturamento do mês) — só referência.
   despesasFixasMes Decimal? @db.Decimal(14, 2)
   faturamentoMes   Decimal? @db.Decimal(14, 2)
+  // Percentuais a mais que a loja inclui (frete, royalties…), também sobre o
+  // preço de venda: [{ id, nome, pct, tipo: "variavel" | "fixa" }].
+  pctsAdicionais   Json     @default("[]")
   updatedAt        DateTime @updatedAt
 }
 
@@ -918,6 +921,9 @@ model FichaTecnica {
   outrasPct         Decimal? @db.Decimal(6, 3)
   despesasAdmPct    Decimal? @db.Decimal(6, 3)
   margemPct         Decimal? @db.Decimal(6, 3)
+  // Valor próprio desta ficha para os percentuais adicionais da loja
+  // ({ [id]: pct }); o que não está aqui usa o padrão da loja.
+  pctsAdicionais    Json     @default("{}")
   // Ficha com produção não é excluída (o histórico aponta pra ela): é desativada.
   ativo             Boolean  @default(true)
   createdAt         DateTime @default(now())
