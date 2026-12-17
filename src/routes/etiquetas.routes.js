@@ -21,8 +21,12 @@ const CAMPOS = [
   "barraSemNumero",
   "unidade",
   "descricao",
+  // Preço de venda normal (varejo).
   "preco",
-  // Preço de venda + acréscimo (R$ ou %), ex.: o preço no cartão.
+  // Preço na tabela de preço padrão da loja (ex.: atacado); fora da tabela, em branco.
+  "precoTabela",
+  // Antigo "preço no cartão" (preço + acréscimo): a tela o converte em
+  // precoTabela; segue aceito só para não recusar modelo gravado antes.
   "precoCartao",
   // Preço promocional do produto (+ acréscimo opcional); sem promoção, em branco.
   "promocao",
@@ -31,6 +35,8 @@ const CAMPOS = [
   "label3",
   "label4",
   "logo",
+  // Retângulo preto (desenhado antes dos outros campos), para texto branco por cima.
+  "fundo",
 ];
 
 // Os 4 modelos prontos (os mesmos do RinoErp), criados na primeira listagem
@@ -126,7 +132,7 @@ const zCampo = z.object({
   texto: z.string().trim().max(200, "Texto livre com até 200 caracteres.").optional(),
   // Código de barras: EAN-13/EAN-8 (o código de produto) ou Code 128.
   tipoBarra: z.enum(["ean", "code128"]).optional(),
-  // Preço no cartão: o acréscimo sobre o preço de venda.
+  // Preço promocional: o acréscimo sobre ele.
   acrescimo: z
     .number({ error: "Acréscimo inválido." })
     .min(0, "Acréscimo inválido.")
@@ -134,6 +140,11 @@ const zCampo = z.object({
     .transform(duasCasas)
     .optional(),
   acrescimoTipo: z.enum(["valor", "percentual"]).optional(),
+  // Cor do texto (branco = sobre o fundo preto); sem valor, preto.
+  cor: z.enum(["preto", "branco"]).optional(),
+  // Preços: fonte do "R$" e a posição dele (topo, meio ou base dos números).
+  moedaFonte: z.number().min(4, "Fonte de 4 a 150 pt.").max(150, "Fonte de 4 a 150 pt.").optional(),
+  moedaPosicao: z.enum(["superior", "centro", "inferior"]).optional(),
 });
 
 const modeloSchema = z
