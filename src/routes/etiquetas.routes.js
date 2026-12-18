@@ -34,7 +34,11 @@ const CAMPOS = [
   "label2",
   "label3",
   "label4",
+  // Múltiplo de venda do produto ("A PARTIR DE {N} UNIDADES").
+  "multiplo",
   "logo",
+  // Imagem escolhida no modelo (guardada no próprio campo, já reduzida pela tela).
+  "imagem",
   // Retângulo preto (desenhado antes dos outros campos), para texto branco por cima.
   "fundo",
 ];
@@ -119,7 +123,15 @@ const zMm = (rotulo, min = 0) =>
     .max(2000, `${rotulo} inválida.`)
     .transform(duasCasas);
 
+// Uma etiqueta pode ter o mesmo campo mais de uma vez (ex.: duas descrições).
+const MAX_CAMPOS = 60;
+// Imagens dos campos "Imagem" (data URL): cada uma e todas juntas no modelo.
+const IMAGEM_TAMANHO_MAXIMO = 420_000;
+const IMAGENS_TOTAL_MAXIMO = 2_000_000;
+
 const zCampo = z.object({
+  // Identifica o campo no modelo (a tela gera; modelo antigo vem sem).
+  id: z.string().trim().min(1).max(40).optional(),
   campo: z.enum(CAMPOS, { error: "Campo de etiqueta inválido." }),
   x: zMm("Posição do campo"),
   y: zMm("Posição do campo"),
@@ -130,6 +142,8 @@ const zCampo = z.object({
   alinhamento: z.enum(["esquerda", "centro", "direita"]),
   // Texto livre: pode ter quebras de linha.
   texto: z.string().trim().max(200, "Texto livre com até 200 caracteres.").optional(),
+  // Múltiplo de venda: o texto do produto sem múltiplo (vazio = em branco).
+  textoSemMultiplo: z.string().trim().max(200, "Texto com até 200 caracteres.").optional(),
   // Código de barras: EAN-13/EAN-8 (o código de produto) ou Code 128.
   tipoBarra: z.enum(["ean", "code128"]).optional(),
   // Preço promocional: o acréscimo sobre ele.
@@ -145,6 +159,18 @@ const zCampo = z.object({
   // Preços: fonte do "R$" e a posição dele (topo, meio ou base dos números).
   moedaFonte: z.number().min(4, "Fonte de 4 a 150 pt.").max(150, "Fonte de 4 a 150 pt.").optional(),
   moedaPosicao: z.enum(["superior", "centro", "inferior"]).optional(),
+  // Imagem: data URL PNG/JPEG (a tela reduz a até 600 px e ~400 KB) e a proporção (largura / altura).
+  imagem: z
+    .string()
+    .max(IMAGEM_TAMANHO_MAXIMO, "Imagem grande demais: use uma menor.")
+    .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/, "Imagem inválida.")
+    .optional(),
+  imagemProporcao: z.number().positive().max(100).optional(),
+  // Preços: vezes o múltiplo de venda do produto (o preço do fardo).
+  multiplicar: z.boolean().optional(),
+  // Textos: caixa do campo com fundo preto (texto branco) e/ou contorno.
+  fundo: z.enum(["preto"]).optional(),
+  borda: z.enum(["fina", "grossa"]).optional(),
 });
 
 const modeloSchema = z
@@ -158,7 +184,10 @@ const modeloSchema = z
     espacoVertical: zMm("Espaçamento").default(0),
     margemSuperior: zMm("Margem").default(0),
     margemEsquerda: zMm("Margem").default(0),
-    campos: z.array(zCampo).min(1, "Marque ao menos um campo para a etiqueta.").max(CAMPOS.length),
+    campos: z
+      .array(zCampo)
+      .min(1, "Adicione ao menos um campo à etiqueta.")
+      .max(MAX_CAMPOS, `A etiqueta pode ter até ${MAX_CAMPOS} campos.`),
     ativo: z.boolean().default(true),
   })
   .superRefine((m, ctx) => {
@@ -176,8 +205,17 @@ const modeloSchema = z
         message: "A etiqueta (com a margem superior) não cabe na altura da folha.",
       });
     }
-    if (new Set(m.campos.map((c) => c.campo)).size !== m.campos.length) {
-      ctx.addIssue({ code: "custom", path: ["campos"], message: "Campo repetido na etiqueta." });
+    const imagens = m.campos.reduce((s, c) => s + (c.imagem?.length ?? 0), 0);
+    if (imagens > IMAGENS_TOTAL_MAXIMO) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["campos"],
+        message: "Imagens demais no modelo: remova alguma ou use imagens menores.",
+      });
+    }
+    const ids = m.campos.map((c) => c.id).filter(Boolean);
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: "custom", path: ["campos"], message: "Campo com identificação repetida." });
     }
     if (m.campos.some((c) => c.x > m.etiquetaLargura || c.y > m.etiquetaAltura)) {
       ctx.addIssue({
