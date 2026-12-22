@@ -4,14 +4,18 @@ const prisma = require("../lib/prisma");
 const { HttpError } = require("../lib/httpError");
 const { asyncHandler } = require("../lib/asyncHandler");
 const { authenticate, requireRole } = require("../middleware/auth");
-const { carregarTabelaAtivaDaEmpresa, resolverPrecoProduto } = require("../lib/precoResolver");
+const {
+  QUANTIDADE_ATACADO_MAXIMA,
+  carregarTabelaAtivaDaEmpresa,
+  precosDaVitrine,
+  resolverPrecoProduto,
+} = require("../lib/precoResolver");
 const { imagemValida } = require("../lib/imagemProduto");
 const { sanitizarHtml, paraTextoPuro } = require("../lib/sanitizarHtml");
 const { carregarNotasProdutos, notaDoProduto } = require("../lib/avaliacaoProduto");
 const { carregarGradesDosProdutos } = require("../lib/gradeProduto");
 const { compararGrupos } = require("../lib/ordemGrupos");
 const { paginarPorOrdemDosGrupos } = require("../lib/paginacaoVitrine");
-const { MULTIPLO_VENDA_MAXIMO, multiploDoProduto } = require("../lib/multiploVenda");
 
 const router = Router();
 
@@ -152,7 +156,7 @@ router.get(
 
     res.json(
       produtos.map((produto) => {
-        const { precoFinal } = resolverPrecoProduto(produto, tabelaAtiva);
+        const { precoFinal, atacado } = precosDaVitrine(produto, tabelaAtiva);
         return {
           codigo: produto.codigo,
           descricao: produto.descricao,
@@ -161,7 +165,7 @@ router.get(
           precoFinal: precoFinal.toString(),
           temDesconto: Number(precoFinal) < Number(produto.precoNormal),
           destaque: produto.destaque,
-          multiploVenda: multiploDoProduto(produto),
+          atacado,
         };
       }),
     );
@@ -269,7 +273,7 @@ router.get(
 
     res.json({
       itens: pagina.map((produto) => {
-        const { precoFinal } = resolverPrecoProduto(produto, tabelaAtiva);
+        const { precoFinal, atacado } = precosDaVitrine(produto, tabelaAtiva);
         return {
           codigo: produto.codigo,
           descricao: produto.descricao,
@@ -293,8 +297,8 @@ router.get(
           // Variações (tamanho/cor) — mesma regra dos opcionais: só na busca
           // por lista fechada de códigos (carrinho/favoritos).
           grade: mapaGrades.get(produto.id) ?? [],
-          // "Vende de N em N" (fardo, caixa) — 1 = qualquer quantidade.
-          multiploVenda: multiploDoProduto(produto),
+          // Preço de atacado "a partir de N" — null = o precoFinal vale para qualquer quantidade.
+          atacado,
         };
       }),
       proximoCursor,
@@ -330,7 +334,7 @@ router.get(
     }
 
     const tabelaAtiva = await carregarTabelaAtivaDaEmpresa(prisma, empresa);
-    const { precoFinal } = resolverPrecoProduto(produto, tabelaAtiva);
+    const { precoFinal, atacado } = precosDaVitrine(produto, tabelaAtiva);
     const informacoesHtml =
       typeof produto.informacoes === "string" && produto.informacoes.trim()
         ? sanitizarHtml(produto.informacoes)
@@ -365,8 +369,8 @@ router.get(
       opcionaisGrupo: produto.grupoNome ? mapaOpcionaisGrupo.get(produto.grupoNome) ?? [] : [],
       // Variações (tamanho/cor) — vazio = produto sem grade.
       grade: mapaGrades.get(produto.id) ?? [],
-      // "Vende de N em N" (fardo, caixa) — 1 = qualquer quantidade.
-      multiploVenda: multiploDoProduto(produto),
+      // Preço de atacado "a partir de N" — null = o precoFinal vale para qualquer quantidade.
+      atacado,
     });
   }),
 );
@@ -429,7 +433,7 @@ router.get(
 
     res.json(
       candidatos.slice(0, limite).map((produto) => {
-        const { precoFinal } = resolverPrecoProduto(produto, tabelaAtiva);
+        const { precoFinal, atacado } = precosDaVitrine(produto, tabelaAtiva);
         return {
           codigo: produto.codigo,
           descricao: produto.descricao,
@@ -442,7 +446,7 @@ router.get(
           precoNormal: produto.precoNormal.toString(),
           precoFinal: precoFinal.toString(),
           temDesconto: Number(precoFinal) < Number(produto.precoNormal),
-          multiploVenda: multiploDoProduto(produto),
+          atacado,
         };
       }),
     );
@@ -482,7 +486,7 @@ function toPublicProduto(produto, tabelaAtiva) {
     ativo: produto.ativo,
     usaNoSite: produto.usaNoSite,
     imagens: [produto.imagem1, produto.imagem2, produto.imagem3].map(imagemValida).filter(Boolean),
-    // "Vende de N em N" no site — null = qualquer quantidade.
+    // Quantidade de atacado: o preço da tabela só a partir dela — null = qualquer quantidade.
     multiploVenda: produto.multiploVenda,
   };
 }
@@ -510,12 +514,16 @@ router.patch(
     const { usaNoSite, multiploVenda } = z
       .object({
         usaNoSite: z.boolean().optional(),
-        // "Vende de N em N" no site — null (ou 1) = qualquer quantidade.
+        // Quantidade de atacado (a partir de N vale o preço da tabela) — null
+        // (ou 1) = a tabela vale para qualquer quantidade.
         multiploVenda: z
           .number()
-          .int("O múltiplo de venda precisa ser um número inteiro.")
-          .min(1, "O múltiplo de venda precisa ser maior que zero.")
-          .max(MULTIPLO_VENDA_MAXIMO, `O múltiplo de venda pode ir no máximo até ${MULTIPLO_VENDA_MAXIMO}.`)
+          .int("A quantidade de atacado precisa ser um número inteiro.")
+          .min(1, "A quantidade de atacado precisa ser maior que zero.")
+          .max(
+            QUANTIDADE_ATACADO_MAXIMA,
+            `A quantidade de atacado pode ir no máximo até ${QUANTIDADE_ATACADO_MAXIMA}.`,
+          )
           .nullable()
           .optional(),
       })

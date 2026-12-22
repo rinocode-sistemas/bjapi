@@ -317,10 +317,11 @@ model Produto {
   usaNoSite Boolean @default(true)
   destaque  Boolean @default(false)
 
-  // Múltiplo de venda no site ("vende de N em N", ex.: refrigerante 2L só em
-  // fardo com 6), definido pelo lojista no admin — null = qualquer
-  // quantidade. Só vale no site: a loja física/PDV vende avulso pelo ERP, e a
-  // sincronização nunca toca nesta coluna.
+  // Quantidade de atacado no site (coluna "Qtd. atacado" do admin): o preço da
+  // tabela de preço padrão (atacado) só vale a partir de N unidades do
+  // produto no pedido; abaixo, o varejo. null = a tabela vale para qualquer
+  // quantidade. O nome ficou da regra antiga ("vende de N em N"). Só vale no
+  // site, e a sincronização nunca toca nesta coluna.
   multiploVenda Int?
 
   imagem1 String?

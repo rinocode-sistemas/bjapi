@@ -10,7 +10,6 @@ const { consultarFaturamento, faturarPedido } = require("../lib/faturarPedidoErp
 const { sincronizarEmpresaEmBackground } = require("../lib/backgroundSync");
 const { unidadesDosPedidos, toAdminPedido } = require("../lib/pedidoSerializer");
 const { dispararEventoPedido, EVENTOS } = require("../lib/webhooks");
-const { multiploDoProduto, quantidadeRespeitaMultiplo } = require("../lib/multiploVenda");
 
 const router = Router();
 
@@ -200,24 +199,21 @@ router.post(
       categoriasPorGrupoNome.set(categoria.grupoProduto.nome, lista);
     }
 
+    // Quantidade de cada produto no pedido, somando as linhas do carrinho
+    // (variações e opcionais diferentes do mesmo produto) — é ela que decide
+    // se vale o preço de atacado ("a partir de N", ver precoResolver).
+    const quantidadePorCodigo = new Map();
+    for (const item of data.itens) {
+      quantidadePorCodigo.set(item.codigo, (quantidadePorCodigo.get(item.codigo) ?? 0) + item.quantidade);
+    }
+
     const itensResolvidos = data.itens.map((item) => {
       const produto = produtosPorCodigo.get(item.codigo);
       if (!produto) {
         throw new HttpError(400, `Um dos produtos do carrinho não está mais disponível (código ${item.codigo}).`);
       }
 
-      // Múltiplo de venda ("vende de N em N", ex.: fardo com 6) — a loja já
-      // só deixa escolher múltiplos; aqui é a garantia (carrinho de antes da
-      // regra, regra alterada no meio da compra, chamada direta à API).
-      const multiplo = multiploDoProduto(produto);
-      if (!quantidadeRespeitaMultiplo(item.quantidade, multiplo)) {
-        throw new HttpError(
-          400,
-          `"${produto.descricao}" é vendido de ${multiplo} em ${multiplo} — ajuste a quantidade no carrinho.`,
-        );
-      }
-
-      const { precoFinal } = resolverPrecoProduto(produto, tabelaAtiva);
+      const { precoFinal } = resolverPrecoProduto(produto, tabelaAtiva, quantidadePorCodigo.get(item.codigo));
 
       // Variação da grade — produto com grade exige uma variação dele mesmo.
       const gradesDoProduto = gradesPorProdutoId.get(produto.id) ?? [];

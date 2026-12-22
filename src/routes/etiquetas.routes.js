@@ -34,7 +34,7 @@ const CAMPOS = [
   "label2",
   "label3",
   "label4",
-  // Múltiplo de venda do produto ("A PARTIR DE {N} UNIDADES").
+  // Quantidade de atacado do produto ("A PARTIR DE {N} UNIDADES").
   "multiplo",
   "logo",
   // Imagem escolhida no modelo (guardada no próprio campo, já reduzida pela tela).
@@ -142,7 +142,7 @@ const zCampo = z.object({
   alinhamento: z.enum(["esquerda", "centro", "direita"]),
   // Texto livre: pode ter quebras de linha.
   texto: z.string().trim().max(200, "Texto livre com até 200 caracteres.").optional(),
-  // Múltiplo de venda: o texto do produto sem múltiplo (vazio = em branco).
+  // Quantidade de atacado: o texto do produto sem ela (vazio = em branco).
   textoSemMultiplo: z.string().trim().max(200, "Texto com até 200 caracteres.").optional(),
   // Código de barras: EAN-13/EAN-8 (o código de produto) ou Code 128.
   tipoBarra: z.enum(["ean", "code128"]).optional(),
@@ -166,7 +166,7 @@ const zCampo = z.object({
     .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/, "Imagem inválida.")
     .optional(),
   imagemProporcao: z.number().positive().max(100).optional(),
-  // Preços: vezes o múltiplo de venda do produto (o preço do fardo).
+  // Preços: vezes a quantidade de atacado do produto (o preço da quantidade toda).
   multiplicar: z.boolean().optional(),
   // Textos: caixa do campo com fundo preto (texto branco) e/ou contorno.
   fundo: z.enum(["preto"]).optional(),
