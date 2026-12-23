@@ -15,10 +15,16 @@ const { authenticatePdv } = require("../middleware/pdvAuth");
 // tabela de preço padrão da loja e a "Qtd. atacado" de cada produto, para
 // aplicar off-line a mesma regra de lib/precoResolver.js.
 //
-// Respostas que o PDV trata como "esta empresa não usa a BjStore" (vende
-// com o preço normal, sem erro): 404 (sem loja) e 409 (loja que não
-// sincroniza com o beijaflor).
+// Quando a empresa não usa a BjStore como fonte de preço, a resposta leva
+// `codigo` = "sem_loja", "loja_inativa", "catalogo_externo" ou
+// "loja_sem_login_erp": o PDV vende com o preço normal, sem erro. Qualquer
+// outra falha (sem `codigo`) é erro de verdade — inclusive o 404 de rota
+// inexistente numa bjapi antiga.
 const router = express.Router();
+
+const semLoja = () => new HttpError(404, "Esta empresa não tem loja na BjStore.", "sem_loja");
+const lojaInativa = () =>
+  new HttpError(403, "A loja desta empresa está inativa na BjStore.", "loja_inativa");
 
 const loginSchema = z.object({
   login: z.string().trim().min(1).max(100),
@@ -68,18 +74,24 @@ router.post(
       !empresa ||
       (empresa.empresaCodigo && String(usuarioErp.EmpresaCodigo) !== String(empresa.empresaCodigo))
     ) {
-      throw new HttpError(404, "Esta empresa não tem loja na BjStore.");
+      throw semLoja();
     }
-    if (!empresa.ativo) {
-      throw new HttpError(403, "A loja desta empresa está inativa na BjStore.");
-    }
+    if (!empresa.ativo) throw lojaInativa();
     if (empresa.origemCatalogo === "API") {
-      throw new HttpError(409, "O catálogo desta loja vem de outro ERP, não do beijaflor.");
+      throw new HttpError(
+        409,
+        "O catálogo desta loja vem de outro ERP, não do beijaflor.",
+        "catalogo_externo",
+      );
     }
     // Sem o login do ERP salvo, a sincronização forçada de /regras-preco
     // não tem como rodar.
     if (!empresa.erpLoginCifrado || !empresa.erpSenhaCifrada) {
-      throw new HttpError(409, "A loja ainda não tem o login do beijaflor ERP salvo na BjStore.");
+      throw new HttpError(
+        409,
+        "A loja ainda não tem o login do beijaflor ERP salvo na BjStore.",
+        "loja_sem_login_erp",
+      );
     }
 
     const { token, expiraEm } = assinarTokenPdv(empresa.id);
@@ -141,8 +153,8 @@ router.get(
   authenticatePdv,
   asyncHandler(async (req, res) => {
     const empresa = await prisma.empresa.findUnique({ where: { id: req.pdv.empresaId } });
-    if (!empresa) throw new HttpError(404, "Esta empresa não tem loja na BjStore.");
-    if (!empresa.ativo) throw new HttpError(403, "A loja desta empresa está inativa na BjStore.");
+    if (!empresa) throw semLoja();
+    if (!empresa.ativo) throw lojaInativa();
 
     let resultado;
     try {
