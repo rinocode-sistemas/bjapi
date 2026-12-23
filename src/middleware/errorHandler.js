@@ -11,7 +11,9 @@ const FRIENDLY_FIELDS = {
 
 function errorHandler(err, _req, res, _next) {
   if (err instanceof HttpError) {
-    return res.status(err.status).json({ message: err.message });
+    return res
+      .status(err.status)
+      .json(err.codigo ? { message: err.message, codigo: err.codigo } : { message: err.message });
   }
 
   if (err instanceof ZodError) {
