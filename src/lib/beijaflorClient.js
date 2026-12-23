@@ -64,13 +64,19 @@ async function retornaUsuario(login, senha) {
     method: "POST",
     body: { login, senha },
   });
+  // `status` no erro: quem chama separa senha recusada (4xx, ou 2xx sem
+  // token) de ERP fora do ar (5xx) — ver routes/pdv.routes.js.
   if (status < 200 || status >= 300) {
-    throw new BeijaflorApiError(
+    const err = new BeijaflorApiError(
       "Não foi possível autenticar no beijaflor ERP. Verifique login e senha.",
     );
+    err.status = status;
+    throw err;
   }
   if (!data || !data.TokenAcesso) {
-    throw new BeijaflorApiError("Resposta inesperada do beijaflor ERP ao autenticar.");
+    const err = new BeijaflorApiError("Resposta inesperada do beijaflor ERP ao autenticar.");
+    err.status = status;
+    throw err;
   }
   return data;
 }

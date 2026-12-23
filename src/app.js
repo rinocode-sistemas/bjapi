@@ -23,6 +23,7 @@ const apiTokensRoutes = require("./routes/apiTokens.routes");
 const apiExternaRoutes = require("./routes/apiExterna.routes");
 const fichaRoutes = require("./routes/ficha.routes");
 const etiquetasRoutes = require("./routes/etiquetas.routes");
+const pdvRoutes = require("./routes/pdv.routes");
 const { errorHandler } = require("./middleware/errorHandler");
 
 const app = express();
@@ -65,6 +66,8 @@ app.use("/api/contato", contatoRoutes);
 app.use("/api/etiquetas-modelos", etiquetasRoutes);
 // Ficha técnica, produção e formação de preço (app Beijaflorficha).
 app.use("/api/ficha", fichaRoutes);
+// PDV Frente de Caixa BF: login com usuário e senha do beijaflor e regras de preço.
+app.use("/api/pdv", pdvRoutes);
 // API externa pra ERPs de terceiros — autenticada por ApiToken (superadmin).
 app.use("/api/v1", apiExternaRoutes);
 
