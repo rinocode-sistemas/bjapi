@@ -9,11 +9,13 @@ const { quantidadeMinimaAtacado, tabelaEstaValida } = require("../lib/precoResol
 const { assinarTokenPdv } = require("../lib/pdvToken");
 const { criarLimiteDeTentativas } = require("../lib/limiteTentativas");
 const { authenticatePdv } = require("../middleware/pdvAuth");
+const { rotasDeModelos } = require("./etiquetas.routes");
 
 // Rotas do PDV (Frente de Caixa BF). O PDV sincroniza o resto direto no
 // beijaflor (frentecaixa); daqui leva só o que existe apenas na BjStore: a
 // tabela de preço padrão da loja e a "Qtd. atacado" de cada produto, para
-// aplicar off-line a mesma regra de lib/precoResolver.js.
+// aplicar off-line a mesma regra de lib/precoResolver.js, as promoções com o
+// preço de antes e os modelos de etiqueta.
 //
 // Quando a empresa não usa a BjStore como fonte de preço, a resposta leva
 // `codigo` = "sem_loja", "loja_inativa", "catalogo_externo" ou
@@ -25,6 +27,17 @@ const router = express.Router();
 const semLoja = () => new HttpError(404, "Esta empresa não tem loja na BjStore.", "sem_loja");
 const lojaInativa = () =>
   new HttpError(403, "A loja desta empresa está inativa na BjStore.", "loja_inativa");
+
+// Loja da sessão, depois do authenticatePdv. O token vale 12 h: nesse
+// meio-tempo ela pode ter sido excluída ou inativada.
+const carregarLoja = asyncHandler(async (req, _res, next) => {
+  const empresa = await prisma.empresa.findUnique({ where: { id: req.pdv.empresaId } });
+  if (!empresa) throw semLoja();
+  if (!empresa.ativo) throw lojaInativa();
+  req.empresa = empresa;
+  req.empresaId = empresa.id;
+  next();
+});
 
 const loginSchema = z.object({
   login: z.string().trim().min(1).max(100),
@@ -145,17 +158,29 @@ async function tabelaPadrao(empresa) {
   };
 }
 
+// Produtos em promoção, com o preço de antes: o preço que o PDV recebe do
+// frentecaixa já é o promocional, e a etiqueta pode levar os dois.
+async function promocoesDaLoja(empresa) {
+  const produtos = await prisma.produto.findMany({
+    where: { empresaId: empresa.id, ativo: true, precoPromocional: { gt: 0 } },
+    select: { codigo: true, precoNormal: true, precoPromocional: true },
+  });
+  return produtos.map((p) => ({
+    produtoCodigo: p.codigo,
+    precoNormal: Number(p.precoNormal),
+    precoPromocional: Number(p.precoPromocional),
+  }));
+}
+
 // Sempre sincroniza a loja com o ERP antes de responder, para o PDV nunca
 // levar tabela desatualizada. Se o ERP falhar, responde erro (502) em vez
 // de dados velhos: o PDV mantém as regras que já tem.
 router.get(
   "/regras-preco",
   authenticatePdv,
+  carregarLoja,
   asyncHandler(async (req, res) => {
-    const empresa = await prisma.empresa.findUnique({ where: { id: req.pdv.empresaId } });
-    if (!empresa) throw semLoja();
-    if (!empresa.ativo) throw lojaInativa();
-
+    const { empresa } = req;
     let resultado;
     try {
       resultado = await sincronizarAgora(empresa);
@@ -166,11 +191,13 @@ router.get(
       throw err;
     }
 
-    res.json({
-      sincronizadoEm: resultado.ultimaSincronizacao,
-      tabela: await tabelaPadrao(empresa),
-    });
+    const [tabela, promocoes] = await Promise.all([tabelaPadrao(empresa), promocoesDaLoja(empresa)]);
+    res.json({ sincronizadoEm: resultado.ultimaSincronizacao, tabela, promocoes });
   }),
 );
+
+// Os mesmos modelos do admin (menu Etiquetas): o PDV lista, cria, altera e
+// exclui.
+router.use("/etiquetas-modelos", authenticatePdv, carregarLoja, rotasDeModelos);
 
 module.exports = router;

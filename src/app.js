@@ -66,7 +66,8 @@ app.use("/api/contato", contatoRoutes);
 app.use("/api/etiquetas-modelos", etiquetasRoutes);
 // Ficha técnica, produção e formação de preço (app Beijaflorficha).
 app.use("/api/ficha", fichaRoutes);
-// PDV Frente de Caixa BF: login com usuário e senha do beijaflor e regras de preço.
+// PDV Frente de Caixa BF: login com usuário e senha do beijaflor, regras de
+// preço e modelos de etiqueta.
 app.use("/api/pdv", pdvRoutes);
 // API externa pra ERPs de terceiros — autenticada por ApiToken (superadmin).
 app.use("/api/v1", apiExternaRoutes);

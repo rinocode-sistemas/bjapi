@@ -11,9 +11,11 @@ const { authenticate, requireRole } = require("../middleware/auth");
 // posicionados na etiqueta. A tela calcula colunas e linhas por folha e monta
 // o PDF; aqui só se confere que a etiqueta cabe na folha e que os campos
 // ficam dentro dela.
-
-const router = Router();
-router.use(authenticate, requireRole("ADM"));
+//
+// As mesmas rotas atendem o admin (fim deste arquivo) e o PDV
+// (/api/pdv/etiquetas-modelos, em pdv.routes.js): quem as monta confere a
+// sessão antes e deixa a loja em `req.empresaId`.
+const rotasDeModelos = Router();
 
 const CAMPOS = [
   "sku",
@@ -272,6 +274,11 @@ async function conferirDescricao(empresaId, descricao, id) {
   if (repetido) throw new HttpError(409, "Já existe um modelo de etiqueta com esta descrição.");
 }
 
+// O `codigo` separa este 404 do de rota inexistente: o PDV trata os dois de
+// jeitos diferentes.
+const modeloInexistente = () =>
+  new HttpError(404, "Modelo de etiqueta não encontrado.", "modelo_inexistente");
+
 async function withMensagemDeConflito(fn) {
   try {
     return await fn();
@@ -283,11 +290,11 @@ async function withMensagemDeConflito(fn) {
   }
 }
 
-router.get(
+rotasDeModelos.get(
   "/",
   asyncHandler(async (req, res) => {
-    await garantirModelosPadrao(req.auth.empresaId);
-    const modelos = await prisma.modeloEtiqueta.findMany({ where: { empresaId: req.auth.empresaId } });
+    await garantirModelosPadrao(req.empresaId);
+    const modelos = await prisma.modeloEtiqueta.findMany({ where: { empresaId: req.empresaId } });
     modelos.sort((a, b) => a.descricao.localeCompare(b.descricao, "pt-BR", { sensitivity: "base" }));
     res.json(modelos.map(toPublicModelo));
   }),
@@ -297,11 +304,11 @@ router.get(
 // no navegador e precisa dos bytes da imagem — buscar direto do S3 lá
 // esbarraria no CORS do bucket.
 const LOGO_TAMANHO_MAXIMO = 3 * 1024 * 1024;
-router.get(
+rotasDeModelos.get(
   "/logo",
   asyncHandler(async (req, res) => {
     const empresa = await prisma.empresa.findUnique({
-      where: { id: req.auth.empresaId },
+      where: { id: req.empresaId },
       select: { logoUrl: true },
     });
     if (!empresa?.logoUrl) return res.json({ imagem: null });
@@ -324,28 +331,28 @@ router.get(
   }),
 );
 
-router.post(
+rotasDeModelos.post(
   "/",
   asyncHandler(async (req, res) => {
     const data = modeloSchema.parse(req.body);
-    await conferirDescricao(req.auth.empresaId, data.descricao);
+    await conferirDescricao(req.empresaId, data.descricao);
     const modelo = await withMensagemDeConflito(() =>
-      prisma.modeloEtiqueta.create({ data: { ...data, empresaId: req.auth.empresaId } }),
+      prisma.modeloEtiqueta.create({ data: { ...data, empresaId: req.empresaId } }),
     );
     res.status(201).json(toPublicModelo(modelo));
   }),
 );
 
-router.put(
+rotasDeModelos.put(
   "/:id",
   asyncHandler(async (req, res) => {
     const data = modeloSchema.parse(req.body);
     const atual = await prisma.modeloEtiqueta.findFirst({
-      where: { id: req.params.id, empresaId: req.auth.empresaId },
+      where: { id: req.params.id, empresaId: req.empresaId },
       select: { id: true },
     });
-    if (!atual) throw new HttpError(404, "Modelo de etiqueta não encontrado.");
-    await conferirDescricao(req.auth.empresaId, data.descricao, atual.id);
+    if (!atual) throw modeloInexistente();
+    await conferirDescricao(req.empresaId, data.descricao, atual.id);
     const modelo = await withMensagemDeConflito(() =>
       prisma.modeloEtiqueta.update({ where: { id: atual.id }, data }),
     );
@@ -353,17 +360,30 @@ router.put(
   }),
 );
 
-router.delete(
+rotasDeModelos.delete(
   "/:id",
   asyncHandler(async (req, res) => {
     const atual = await prisma.modeloEtiqueta.findFirst({
-      where: { id: req.params.id, empresaId: req.auth.empresaId },
+      where: { id: req.params.id, empresaId: req.empresaId },
       select: { id: true },
     });
-    if (!atual) throw new HttpError(404, "Modelo de etiqueta não encontrado.");
+    if (!atual) throw modeloInexistente();
     await prisma.modeloEtiqueta.delete({ where: { id: atual.id } });
     res.status(204).end();
   }),
 );
 
+// Admin da loja.
+const router = Router();
+router.use(
+  authenticate,
+  requireRole("ADM"),
+  (req, _res, next) => {
+    req.empresaId = req.auth.empresaId;
+    next();
+  },
+  rotasDeModelos,
+);
+
 module.exports = router;
+module.exports.rotasDeModelos = rotasDeModelos;
