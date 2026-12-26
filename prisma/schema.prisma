@@ -176,6 +176,12 @@ model Empresa {
   // que voltem depois de o lojista excluí-los.
   modelosEtiqueta        ModeloEtiqueta[]
   modelosEtiquetaCriados Boolean          @default(false)
+
+  // Gateway de pagamento (Pix com QR Code): liberado loja a loja no
+  // superadmin, por isso nasce desligado. Sem ele, o painel não mostra o menu
+  // e a API recusa as rotas; a configuração já salva fica guardada.
+  acessoGatewayPagamento Boolean            @default(false)
+  gatewaysPagamento      GatewayPagamento[]
 }
 
 // Token de acesso pra ERPs/sistemas de terceiros consumirem a API externa
@@ -276,7 +282,42 @@ model FormaPagamento {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
+  // Gateway que gera a cobrança (QR Code do Pix) quando a venda usa esta
+  // forma. Fica aqui, e não numa lista no gateway, porque uma forma só pode
+  // cobrar por um deles. Também nunca é tocado pela sincronização.
+  gatewayPagamentoId String?
+  gatewayPagamento   GatewayPagamento? @relation(fields: [gatewayPagamentoId], references: [id], onDelete: SetNull)
+
   @@unique([empresaId, codigo])
+}
+
+// Gateway de pagamento configurado pelo lojista (admin → Gateway de
+// pagamento): quem processa o Pix das vendas em nome da loja. No máximo um
+// registro de cada gateway por loja.
+model GatewayPagamento {
+  id        String  @id @default(cuid())
+  empresaId String
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  // Id do gateway em src/lib/gateways ("mercadopago"). Texto, e não enum,
+  // para um gateway novo não exigir mudança no banco.
+  gateway String
+  ativo   Boolean @default(true)
+
+  // JSON com as credenciais que o gateway pede (Mercado Pago: { accessToken }),
+  // cifrado (lib/crypto.js). Nunca volta para a tela.
+  credencialCifrada String @db.Text
+  // Dono da credencial, conferido no gateway ao salvar: { id, nome, email, teste }.
+  conta             Json
+  // Opções próprias do gateway, validadas pelo módulo dele.
+  config            Json
+
+  formasPagamento FormaPagamento[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([empresaId, gateway])
 }
 
 model Bairro {

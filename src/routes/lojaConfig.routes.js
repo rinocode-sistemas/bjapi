@@ -73,6 +73,8 @@ function toPublicConfig(empresa) {
     // Tipo de cliente (definido no superadmin) — o painel esconde tudo que é
     // do beijaflor quando for API (cliente integração).
     origemCatalogo: empresa.origemCatalogo,
+    // Liberado no superadmin — mostra o menu "Gateway de pagamento".
+    acessoGatewayPagamento: empresa.acessoGatewayPagamento,
     nomeLoja: empresa.nomeLoja || empresa.nome,
     vendedorPadraoCodigo: empresa.vendedorPadraoCodigo,
     tabelaDePrecoPadraoCodigo: empresa.tabelaDePrecoPadraoCodigo,

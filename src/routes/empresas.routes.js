@@ -192,6 +192,8 @@ const empresaBaseFields = {
   // Em loja BEIJAFLOR vem do ERP a cada sincronização; em loja API é
   // definido aqui (o ERP de terceiro não informa).
   controlaEstoque: z.boolean().nullable().optional(),
+  // Libera o menu "Gateway de pagamento" no painel da loja.
+  acessoGatewayPagamento: z.boolean().optional(),
 };
 
 const MSG_CODIGO_ID = "Informe o Id do registro beijaflor (obrigatório para cliente beijaflor).";
@@ -241,6 +243,7 @@ function toPublicEmpresa(empresa) {
     estado: empresa.estado ?? "",
     origemCatalogo: empresa.origemCatalogo,
     controlaEstoque: empresa.controlaEstoque ?? false,
+    acessoGatewayPagamento: empresa.acessoGatewayPagamento,
   };
 }
 
@@ -294,6 +297,7 @@ router.post(
           estado: data.estado || null,
           origemCatalogo: data.origemCatalogo ?? "BEIJAFLOR",
           ...(data.origemCatalogo === "API" && { controlaEstoque: data.controlaEstoque ?? false }),
+          acessoGatewayPagamento: data.acessoGatewayPagamento,
         },
       });
 
@@ -364,6 +368,7 @@ router.put(
           ...(data.origemCatalogo !== undefined && { origemCatalogo: data.origemCatalogo }),
           ...((data.origemCatalogo ?? atual.origemCatalogo) === "API" &&
             data.controlaEstoque !== undefined && { controlaEstoque: data.controlaEstoque }),
+          acessoGatewayPagamento: data.acessoGatewayPagamento,
         },
       });
 
