@@ -97,6 +97,12 @@ model Empresa {
   cidade                    String?
   estado                    String?
 
+  // Preço da tabela padrão conforme a quantidade (opção ao lado da tabela, nas
+  // Configurações): true = no produto com "Qtd. atacado" (Produto.multiploVenda),
+  // só a partir dela; false = a tabela vale para qualquer quantidade. A regra
+  // está em src/lib/precoResolver.js e vale na loja e no PDV.
+  tabelaDePrecoPorQuantidade Boolean @default(false)
+
   // Maior "MaximoParcelas" entre as formas de pagamento ativas no site —
   // recalculado a cada sincronização e a cada toggle de usaNoSite, para
   // não precisar consultar FormaPagamento toda vez que a loja for exibida.
@@ -317,11 +323,11 @@ model Produto {
   usaNoSite Boolean @default(true)
   destaque  Boolean @default(false)
 
-  // Quantidade de atacado no site (coluna "Qtd. atacado" do admin): o preço da
-  // tabela de preço padrão (atacado) só vale a partir de N unidades do
-  // produto no pedido; abaixo, o varejo. null = a tabela vale para qualquer
-  // quantidade. O nome ficou da regra antiga ("vende de N em N"). Só vale no
-  // site, e a sincronização nunca toca nesta coluna.
+  // Quantidade de atacado (coluna "Qtd. atacado" do admin): na loja com
+  // tabelaDePrecoPorQuantidade, o preço da tabela padrão só vale a partir de N
+  // unidades do produto no pedido; abaixo, o varejo. null = a tabela vale para
+  // qualquer quantidade. O nome ficou da regra antiga ("vende de N em N"). Só
+  // existe aqui, e a sincronização nunca toca nesta coluna.
   multiploVenda Int?
 
   imagem1 String?

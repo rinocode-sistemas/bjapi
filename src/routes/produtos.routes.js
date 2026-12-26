@@ -8,6 +8,7 @@ const {
   QUANTIDADE_ATACADO_MAXIMA,
   carregarTabelaAtivaDaEmpresa,
   precosDaVitrine,
+  quantidadeMinimaAtacado,
   resolverPrecoProduto,
 } = require("../lib/precoResolver");
 const { imagemValida } = require("../lib/imagemProduto");
@@ -461,7 +462,7 @@ async function getEmpresaDoUsuario(req) {
   return empresa;
 }
 
-function toPublicProduto(produto, tabelaAtiva) {
+function toPublicProduto(produto, tabelaAtiva, porQuantidade) {
   const { precoFinal, origemPreco, tabelaDescricao } = resolverPrecoProduto(produto, tabelaAtiva);
   return {
     codigo: produto.codigo,
@@ -486,8 +487,10 @@ function toPublicProduto(produto, tabelaAtiva) {
     ativo: produto.ativo,
     usaNoSite: produto.usaNoSite,
     imagens: [produto.imagem1, produto.imagem2, produto.imagem3].map(imagemValida).filter(Boolean),
-    // Quantidade de atacado: o preço da tabela só a partir dela — null = qualquer quantidade.
-    multiploVenda: produto.multiploVenda,
+    // Quantidade de atacado: o preço da tabela só a partir dela — null = qualquer
+    // quantidade. Com a opção da loja desligada vai null, mas a gravada no
+    // produto continua no banco e volta a valer se ela for ligada de novo.
+    multiploVenda: quantidadeMinimaAtacado(produto, porQuantidade),
   };
 }
 
@@ -501,7 +504,9 @@ router.get(
       where: { empresaId: req.auth.empresaId },
       orderBy: { descricao: "asc" },
     });
-    res.json(produtos.map((p) => toPublicProduto(p, tabelaAtiva)));
+    res.json(
+      produtos.map((p) => toPublicProduto(p, tabelaAtiva, empresa.tabelaDePrecoPorQuantidade)),
+    );
   }),
 );
 
@@ -549,7 +554,7 @@ router.patch(
 
     const empresa = await getEmpresaDoUsuario(req);
     const tabelaAtiva = await carregarTabelaAtivaDaEmpresa(prisma, empresa);
-    res.json(toPublicProduto(atualizado, tabelaAtiva));
+    res.json(toPublicProduto(atualizado, tabelaAtiva, empresa.tabelaDePrecoPorQuantidade));
   }),
 );
 

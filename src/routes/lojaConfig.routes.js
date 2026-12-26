@@ -33,6 +33,7 @@ const lojaConfigSchema = z.object({
   nomeLoja: z.string().trim().min(1, "Informe o nome da loja.").optional(),
   vendedorPadraoCodigo: z.number().int().nullable().optional(),
   tabelaDePrecoPadraoCodigo: z.number().int().nullable().optional(),
+  tabelaDePrecoPorQuantidade: z.boolean().optional(),
   horarios: horariosSchema,
   contatoEmail: z.string().trim().email().nullable().optional(),
   contatoTelefone: z.string().trim().nullable().optional(),
@@ -75,6 +76,8 @@ function toPublicConfig(empresa) {
     nomeLoja: empresa.nomeLoja || empresa.nome,
     vendedorPadraoCodigo: empresa.vendedorPadraoCodigo,
     tabelaDePrecoPadraoCodigo: empresa.tabelaDePrecoPadraoCodigo,
+    // Ver lib/precoResolver.js: false = a tabela vale para qualquer quantidade.
+    tabelaDePrecoPorQuantidade: empresa.tabelaDePrecoPorQuantidade,
     horarios: empresa.horarios,
     contatoEmail: empresa.contatoEmail,
     contatoTelefone: empresa.contatoTelefone,
