@@ -9,14 +9,15 @@ const { quantidadeMinimaAtacado, tabelaEstaValida } = require("../lib/precoResol
 const { assinarTokenPdv } = require("../lib/pdvToken");
 const { criarLimiteDeTentativas } = require("../lib/limiteTentativas");
 const { authenticatePdv } = require("../middleware/pdvAuth");
+const cobrancasRoutes = require("./cobrancas.routes");
 const { rotasDeModelos } = require("./etiquetas.routes");
 
 // Rotas do PDV (Frente de Caixa BF). O PDV sincroniza o resto direto no
 // beijaflor (frentecaixa); daqui leva só o que existe apenas na BjStore: a
 // tabela de preço padrão da loja e a "Qtd. atacado" de cada produto (se a loja
 // aplica a tabela conforme a quantidade), para aplicar off-line a mesma regra
-// de lib/precoResolver.js, as promoções com o preço de antes e os modelos de
-// etiqueta.
+// de lib/precoResolver.js, as promoções com o preço de antes, os modelos de
+// etiqueta e as cobranças do gateway de pagamento (o QR Code do Pix da venda).
 //
 // Quando a empresa não usa a BjStore como fonte de preço, a resposta leva
 // `codigo` = "sem_loja", "loja_inativa", "catalogo_externo" ou
@@ -205,5 +206,7 @@ router.get(
 // Os mesmos modelos do admin (menu Etiquetas): o PDV lista, cria, altera e
 // exclui.
 router.use("/etiquetas-modelos", authenticatePdv, carregarLoja, rotasDeModelos);
+
+router.use("/cobrancas", authenticatePdv, carregarLoja, cobrancasRoutes);
 
 module.exports = router;

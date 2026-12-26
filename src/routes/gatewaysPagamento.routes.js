@@ -1,10 +1,10 @@
 const { Router } = require("express");
 const { z } = require("zod");
 const prisma = require("../lib/prisma");
-const { encrypt, decrypt } = require("../lib/crypto");
+const { encrypt } = require("../lib/crypto");
 const { HttpError } = require("../lib/httpError");
 const { asyncHandler } = require("../lib/asyncHandler");
-const { GATEWAYS, buscarGateway } = require("../lib/gateways");
+const { GATEWAYS, buscarGateway, credencialDe } = require("../lib/gateways");
 const { authenticate, requireRole } = require("../middleware/auth");
 
 // Gateways de pagamento da loja (admin → Gateway de pagamento): a conta que
@@ -47,17 +47,6 @@ function chaveDe(req, gateway) {
 // Erro de regra no formato do zod, para a tela mostrar no campo certo.
 function erroDeCampo(path, message) {
   return new z.ZodError([{ code: "custom", path, message }]);
-}
-
-// null também quando não dá para ler a salva (a chave de cifragem do servidor
-// mudou): o lojista precisa informar a credencial de novo.
-function credencialDe(salvo) {
-  if (!salvo) return null;
-  try {
-    return JSON.parse(decrypt(salvo.credencialCifrada));
-  } catch {
-    return null;
-  }
 }
 
 function toPublicGateway(gateway, salvo) {

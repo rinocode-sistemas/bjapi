@@ -33,6 +33,14 @@ const configSchema = z.object({
   emailPagador: z.string().trim().toLowerCase().email("Informe um e-mail válido."),
 });
 
+// Recusas que o lojista resolve sozinho, pelo código do Mercado Pago. As outras
+// vão com o texto dele.
+const RECUSAS = {
+  13253:
+    "A conta do Mercado Pago não tem chave Pix. Cadastre uma no aplicativo do Mercado Pago e tente de novo.",
+  2034: "O Mercado Pago não aceitou o e-mail de quem paga. No painel da loja, em Gateway de pagamento, informe um que não seja o da conta que recebe.",
+};
+
 function erroDoMercadoPago(status, dados) {
   const causa = Array.isArray(dados?.cause) ? dados.cause[0] : null;
   const detalhe = [dados?.message, causa?.description, dados?.error].find(
@@ -54,16 +62,24 @@ function erroDoMercadoPago(status, dados) {
   }
   return new HttpError(
     422,
-    `O Mercado Pago recusou o pedido (HTTP ${status})${detalhe ? `: ${detalhe}` : ""}.`,
+    RECUSAS[causa?.code] ??
+      `O Mercado Pago recusou o pedido (HTTP ${status})${detalhe ? `: ${detalhe}` : ""}.`,
   );
 }
 
-async function chamar(accessToken, caminho) {
+async function chamar(accessToken, caminho, { metodo = "GET", corpo, idempotencia } = {}) {
   let resposta;
   let dados;
   try {
     resposta = await fetch(`${urlBase()}${caminho}`, {
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+      method: metodo,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        ...(corpo && { "Content-Type": "application/json" }),
+        ...(idempotencia && { "X-Idempotency-Key": idempotencia }),
+      },
+      body: corpo && JSON.stringify(corpo),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     dados = await resposta.json().catch(() => null);
@@ -105,6 +121,96 @@ function conferirConfig({ emailPagador }, conta) {
   return {};
 }
 
+function situacaoDe({ status, status_detail: detalhe }) {
+  switch (status) {
+    case "approved":
+    // Quem pagou abriu uma reclamação: até ela ser decidida, segue paga.
+    case "in_mediation":
+      return "PAGA";
+    case "cancelled":
+      return detalhe === "expired" ? "EXPIRADA" : "CANCELADA";
+    case "rejected":
+      return "RECUSADA";
+    case "refunded":
+    case "charged_back":
+      return "DEVOLVIDA";
+    default:
+      return "PENDENTE";
+  }
+}
+
+// O pagamento de lá, nos termos de CobrancaGateway.
+function lerPagamento(pagamento) {
+  if (!pagamento?.id) {
+    throw new HttpError(502, "O Mercado Pago respondeu sem os dados da cobrança. Tente de novo.");
+  }
+  const lida = {
+    idExterno: String(pagamento.id),
+    situacao: situacaoDe(pagamento),
+    copiaCola: pagamento.point_of_interaction?.transaction_data?.qr_code,
+  };
+  if (!pagamento.date_approved) return lida;
+  const detalhes = pagamento.transaction_details ?? {};
+  return {
+    ...lida,
+    pagaEm: new Date(pagamento.date_approved),
+    pagamento: {
+      valorPago: detalhes.total_paid_amount ?? pagamento.transaction_amount,
+      valorLiquido: detalhes.net_received_amount,
+      // Identificação do Pix no Banco Central, a mesma do comprovante de quem pagou.
+      transacao: detalhes.transaction_id,
+    },
+  };
+}
+
+// Data no formato do Mercado Pago, no horário de Brasília:
+// 2026-11-22T15:30:00.000-03:00.
+function dataComFuso(data) {
+  return new Date(data.getTime() - 3 * 60 * 60 * 1000).toISOString().replace("Z", "-03:00");
+}
+
+async function criarCobranca({ accessToken }, { emailPagador }, cobranca) {
+  const criada = lerPagamento(
+    await chamar(accessToken, "/v1/payments", {
+      metodo: "POST",
+      idempotencia: cobranca.id,
+      corpo: {
+        transaction_amount: cobranca.valor,
+        description: cobranca.descricao,
+        payment_method_id: "pix",
+        payer: { email: emailPagador },
+        date_of_expiration: dataComFuso(cobranca.expiraEm),
+        external_reference: cobranca.id,
+      },
+    }),
+  );
+  if (!criada.copiaCola) {
+    throw new HttpError(502, "O Mercado Pago não devolveu o QR Code. Tente de novo.");
+  }
+  return criada;
+}
+
+async function consultarCobranca({ accessToken }, idExterno) {
+  return lerPagamento(await chamar(accessToken, `/v1/payments/${encodeURIComponent(idExterno)}`));
+}
+
+// O Mercado Pago só cancela a que ainda está pendente. Se ele recusar, o que
+// vale é a situação dela lá: pode ter acabado de ser paga.
+async function cancelarCobranca(credencial, idExterno) {
+  try {
+    const caminho = `/v1/payments/${encodeURIComponent(idExterno)}`;
+    return lerPagamento(
+      await chamar(credencial.accessToken, caminho, {
+        metodo: "PUT",
+        corpo: { status: "cancelled" },
+      }),
+    );
+  } catch (err) {
+    if (err.status !== 422) throw err;
+    return consultarCobranca(credencial, idExterno);
+  }
+}
+
 module.exports = {
   id: "mercadopago",
   nome: "Mercado Pago",
@@ -112,6 +218,9 @@ module.exports = {
   configSchema,
   conferirCredencial,
   conferirConfig,
+  criarCobranca,
+  consultarCobranca,
+  cancelarCobranca,
   // O que a tela mostra da credencial salva, para o lojista reconhecer qual é.
   finalDaCredencial: ({ accessToken }) => accessToken.slice(-4),
 };
