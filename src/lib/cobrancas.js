@@ -111,9 +111,10 @@ async function acessoAoGateway(cobranca) {
 }
 
 function aplicar(cobranca, { situacao, pagaEm, pagamento }) {
-  if (situacao === cobranca.situacao) return cobranca;
-  // Da paga só interessa a devolução.
-  if (cobranca.situacao === "PAGA" && situacao !== "DEVOLVIDA") return cobranca;
+  // Da paga só interessam a devolução e os dados do pagamento, que podem chegar
+  // depois da confirmação.
+  if (cobranca.situacao === "PAGA" && !["PAGA", "DEVOLVIDA"].includes(situacao)) return cobranca;
+  if (situacao === cobranca.situacao && !pagamento) return cobranca;
   return mudar(cobranca, { situacao, pagaEm, pagamento });
 }
 

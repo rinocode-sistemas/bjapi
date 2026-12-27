@@ -25,6 +25,8 @@ function toPublicCobranca(cobranca) {
     copiaCola: cobranca.copiaCola,
     expiraEm: cobranca.expiraEm,
     pagaEm: cobranca.pagaEm,
+    // Identificação do Pix no Banco Central, para o comprovante; null até ele ser pago.
+    transacao: cobranca.pagamento?.transacao ?? null,
   };
 }
 

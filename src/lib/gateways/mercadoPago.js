@@ -157,8 +157,9 @@ function lerPagamento(pagamento) {
     pagamento: {
       valorPago: detalhes.total_paid_amount ?? pagamento.transaction_amount,
       valorLiquido: detalhes.net_received_amount,
-      // Identificação do Pix no Banco Central, a mesma do comprovante de quem pagou.
-      transacao: detalhes.transaction_id,
+      // Identificação do Pix no Banco Central. O Mercado Pago põe "PIX" na frente;
+      // sem ele, é a mesma do comprovante de quem pagou.
+      transacao: detalhes.transaction_id?.replace(/^PIX/, ""),
     },
   };
 }
