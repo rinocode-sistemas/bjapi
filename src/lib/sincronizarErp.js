@@ -10,6 +10,7 @@ const {
 } = require("./beijaflorClient");
 const { HttpError } = require("./httpError");
 const { upsertEmLote } = require("./upsertLote");
+const { apagarItensForaDoErp, editadaDepoisDe } = require("./tabelaPrecoErp");
 const { extrairEnderecoDoErp, extrairControlaEstoqueDoErp } = require("./erpEmpresaDados");
 
 // Puxa vendedores/formas de pagamento/produtos/clientes/tabelas de preço do
@@ -80,6 +81,7 @@ async function sincronizarEmpresaComErp(prisma, empresa, { resetar = false } = {
   let produtosErp;
   let clientesErp;
   let tabelasDePrecoErp;
+  const inicioDaLeitura = Date.now();
   try {
     // "configuracaoinicial" vai true enquanto a empresa nunca completou uma
     // sincronização com sucesso (ultimaSincronizacao ainda nula — onboarding
@@ -257,6 +259,11 @@ async function sincronizarEmpresaComErp(prisma, empresa, { resetar = false } = {
       })),
     );
 
+    // O admin mexeu na tabela de preços (tabelaPrecoErp.js) depois que esta
+    // leitura começou: o que veio pode ser de antes, e a próxima sincronização
+    // traz de novo.
+    if (editadaDepoisDe(empresa.id, inicioDaLeitura)) return;
+
     // Cabeçalhos precisam ser gravados (e lidos de volta) antes dos itens:
     // o item se conecta ao cabeçalho por tabelaDePrecosId (FK real), que só
     // existe depois deste upsert — diferente das outras entidades, aqui
@@ -332,6 +339,17 @@ async function sincronizarEmpresaComErp(prisma, empresa, { resetar = false } = {
         };
       }),
     );
+
+    // O ERP manda sempre a tabela inteira: o item que não veio saiu dela lá, e
+    // sem apagar aqui o produto continuaria com o preço de atacado.
+    for (const tabela of tabelasDePrecoErp) {
+      if (!Array.isArray(tabela.TabelaDePrecosItens)) continue;
+      await apagarItensForaDoErp(
+        tx,
+        idDoCabecalho.get(`${tabela.GrupoDeEmpresaId}:${tabela.EmpresaCodigo}:${tabela.Codigo}`),
+        tabela.TabelaDePrecosItens.map((item) => item.Id),
+      );
+    }
   }, { timeout: 120000, maxWait: 10000 });
 
   // Recalcula o parcelamento máximo a partir das formas de pagamento

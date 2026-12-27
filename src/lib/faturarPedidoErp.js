@@ -2,8 +2,8 @@ const { HttpError } = require("./httpError");
 const {
   ajax,
   comSessaoDaEmpresa,
-  decodeHtml,
   erroDoErp,
+  mensagemDeErro,
   BeijaflorWebError,
   SessaoExpirada,
 } = require("./beijaflorWeb");
@@ -60,43 +60,6 @@ function numero(v) {
 }
 
 const texto = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
-
-const MOTIVOS_GENERICOS = /^(bad request|internal server error|ok|)$/i;
-
-// Texto legível de uma resposta de erro do ERP — "" quando não há nada útil.
-// Aceita texto JSON ("\"Caixa fechado\""), objeto ({ Message | msg | ... }),
-// lista de validação ([{ ErrorMessage }]), HTML (título ou texto sem as tags)
-// e, por último, o motivo do status HTTP (HttpStatusCodeResult(400, "...")).
-function mensagemDeErro(txt, statusText) {
-  const limpo = (s) => decodeHtml(String(s)).replace(/\s+/g, " ").trim().slice(0, 300);
-  let j;
-  let ehJson = false;
-  try {
-    j = JSON.parse(txt);
-    ehJson = true;
-  } catch {
-    /* texto ou HTML */
-  }
-  if (ehJson) {
-    if (typeof j === "string" && limpo(j)) return limpo(j);
-    if (Array.isArray(j)) {
-      const msgs = j.map((e) => e?.ErrorMessage).filter((m) => typeof m === "string" && m.trim());
-      if (msgs.length) return limpo(msgs.join(" · "));
-    } else if (j && typeof j === "object") {
-      for (const k of ["Message", "message", "msg", "Msg", "mensagem", "Mensagem", "erro", "Erro"]) {
-        if (typeof j[k] === "string" && limpo(j[k])) return limpo(j[k]);
-      }
-    }
-  } else if (typeof txt === "string" && txt.trim()) {
-    const titulo = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(txt);
-    const texto = titulo
-      ? titulo[1]
-      : txt.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ");
-    if (limpo(texto)) return limpo(texto);
-  }
-  const motivo = limpo(statusText ?? "");
-  return MOTIVOS_GENERICOS.test(motivo) ? "" : motivo;
-}
 
 const comPonto = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 
