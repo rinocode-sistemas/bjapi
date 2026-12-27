@@ -23,7 +23,7 @@ const credencialSchema = certificadoA1Schema
       .min(1, "Informe o Client ID.")
       .regex(/^[\w-]{8,100}$/, "Client ID inválido. Copie o código inteiro do portal do Sicoob."),
   })
-  // Do arquivo ficam a chave e o certificado já abertos; a senha não é guardada.
+  // Dos arquivos ficam a chave e o certificado já abertos; a senha não é guardada.
   .transform((dados, ctx) => {
     const lido = abrirNoSchema(dados, ctx);
     if (lido === z.NEVER) return z.NEVER;
