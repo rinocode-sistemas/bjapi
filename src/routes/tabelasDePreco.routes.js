@@ -65,10 +65,14 @@ function toItem({ produtoCodigo, valor }, produto) {
 }
 
 async function toTabela(empresa, tabela) {
-  const itens = await prisma.tabelaDePrecosItem.findMany({
+  const registros = await prisma.tabelaDePrecosItem.findMany({
     where: { tabelaDePrecosId: tabela.id },
     select: { produtoCodigo: true, valor: true },
+    orderBy: { idErp: "asc" },
   });
+  // Um produto que saiu da tabela e voltou no ERP pode ter dois registros aqui
+  // até a próxima conferência: vale o mais novo.
+  const itens = [...new Map(registros.map((i) => [i.produtoCodigo, i])).values()];
   const produtos = await prisma.produto.findMany({
     where: { empresaId: empresa.id, codigo: { in: itens.map((i) => i.produtoCodigo) } },
   });
