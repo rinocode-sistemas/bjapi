@@ -83,9 +83,10 @@ async function criarCobranca(empresa, { id, formaPagamento, valor, referencia })
     throw err;
   }
   const salva = await mudar(cobranca, criada);
-  // Cancelada enquanto o gateway criava: cancela lá também.
+  // Cancelada enquanto o gateway criava (e por isso sem o id de lá): cancela lá também.
   if (salva.situacao === "CANCELADA") {
-    await gateway.cancelarCobranca(credencial, criada.idExterno).catch(() => {});
+    const { idExterno } = criada;
+    await gateway.cancelarCobranca(credencial, { ...salva, idExterno }).catch(() => {});
   }
   return salva;
 }
@@ -121,7 +122,7 @@ function aplicar(cobranca, { situacao, pagaEm, pagamento }) {
 async function consultarCobranca(cobranca) {
   if (!cobranca.idExterno || !["PENDENTE", "PAGA"].includes(cobranca.situacao)) return cobranca;
   const { gateway, credencial } = await acessoAoGateway(cobranca);
-  return aplicar(cobranca, await gateway.consultarCobranca(credencial, cobranca.idExterno));
+  return aplicar(cobranca, await gateway.consultarCobranca(credencial, cobranca));
 }
 
 // Só a pendente é cancelada: se já foi paga, volta como paga.
@@ -129,7 +130,7 @@ async function cancelarCobranca(cobranca) {
   if (cobranca.situacao !== "PENDENTE") return cobranca;
   if (!cobranca.idExterno) return mudar(cobranca, { situacao: "CANCELADA" });
   const { gateway, credencial } = await acessoAoGateway(cobranca);
-  return aplicar(cobranca, await gateway.cancelarCobranca(credencial, cobranca.idExterno));
+  return aplicar(cobranca, await gateway.cancelarCobranca(credencial, cobranca));
 }
 
 module.exports = { formasComCobranca, criarCobranca, consultarCobranca, cancelarCobranca };

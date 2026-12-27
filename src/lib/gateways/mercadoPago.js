@@ -191,15 +191,15 @@ async function criarCobranca({ accessToken }, { emailPagador }, cobranca) {
   return criada;
 }
 
-async function consultarCobranca({ accessToken }, idExterno) {
+async function consultarCobranca({ accessToken }, { idExterno }) {
   return lerPagamento(await chamar(accessToken, `/v1/payments/${encodeURIComponent(idExterno)}`));
 }
 
 // O Mercado Pago só cancela a que ainda está pendente. Se ele recusar, o que
 // vale é a situação dela lá: pode ter acabado de ser paga.
-async function cancelarCobranca(credencial, idExterno) {
+async function cancelarCobranca(credencial, cobranca) {
   try {
-    const caminho = `/v1/payments/${encodeURIComponent(idExterno)}`;
+    const caminho = `/v1/payments/${encodeURIComponent(cobranca.idExterno)}`;
     return lerPagamento(
       await chamar(credencial.accessToken, caminho, {
         metodo: "PUT",
@@ -208,7 +208,7 @@ async function cancelarCobranca(credencial, idExterno) {
     );
   } catch (err) {
     if (err.status !== 422) throw err;
-    return consultarCobranca(credencial, idExterno);
+    return consultarCobranca(credencial, cobranca);
   }
 }
 

@@ -1,12 +1,13 @@
 const { decrypt } = require("../crypto");
 const mercadoPago = require("./mercadoPago");
+const sicoob = require("./sicoob");
 
 // Gateways de pagamento que a API sabe usar. Para incluir outro, criar o
 // módulo dele nesta pasta com a mesma interface do mercadoPago.js e somar
 // aqui: as tabelas, as rotas, o PDV e a lista do painel já atendem qualquer um.
 // No painel, falta só a tela de configuração dele (front:
 // src/components/gateways).
-const GATEWAYS = [mercadoPago];
+const GATEWAYS = [mercadoPago, sicoob];
 
 function buscarGateway(id) {
   return GATEWAYS.find((g) => g.id === id) ?? null;

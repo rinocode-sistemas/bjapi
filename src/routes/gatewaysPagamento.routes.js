@@ -86,6 +86,8 @@ function salvarSchema(gateway) {
       credencial: gateway.credencialSchema.optional(),
       config: gateway.configSchema,
       formasPagamento: z.array(z.string()).max(500),
+      // Das formas escolhidas, as que a tela mostrou como de outro gateway: passam para este.
+      trazerDeOutro: z.array(z.string()).max(500).default([]),
     })
     .refine((d) => !d.ativo || d.formasPagamento.length > 0, {
       path: ["formasPagamento"],
@@ -93,10 +95,10 @@ function salvarSchema(gateway) {
     });
 }
 
-async function conferirFormas(empresaId, gateway, codigos) {
+async function conferirFormas(empresaId, gateway, codigos, trazerDeOutro) {
   const formas = await prisma.formaPagamento.findMany({
     where: { empresaId, codigo: { in: codigos } },
-    select: { nome: true, gatewayPagamento: { select: { gateway: true } } },
+    select: { codigo: true, nome: true, gatewayPagamento: { select: { gateway: true } } },
   });
   if (formas.length !== codigos.length) {
     throw erroDeCampo(
@@ -105,7 +107,10 @@ async function conferirFormas(empresaId, gateway, codigos) {
     );
   }
   const deOutro = formas.find(
-    (f) => f.gatewayPagamento && f.gatewayPagamento.gateway !== gateway.id,
+    (f) =>
+      f.gatewayPagamento &&
+      f.gatewayPagamento.gateway !== gateway.id &&
+      !trazerDeOutro.includes(f.codigo),
   );
   if (deOutro) {
     const outro = deOutro.gatewayPagamento.gateway;
@@ -120,7 +125,9 @@ router.put(
   "/:gateway",
   asyncHandler(async (req, res) => {
     const gateway = gatewayDaRota(req);
-    const { ativo, credencial, config, formasPagamento } = salvarSchema(gateway).parse(req.body);
+    const { ativo, credencial, config, formasPagamento, trazerDeOutro } = salvarSchema(
+      gateway,
+    ).parse(req.body);
     const { empresaId } = req.auth;
     const codigos = [...new Set(formasPagamento)];
 
@@ -128,7 +135,7 @@ router.put(
     if (!credencial && !credencialDe(atual)) {
       throw erroDeCampo(["credencial"], "Informe a credencial do gateway.");
     }
-    await conferirFormas(empresaId, gateway, codigos);
+    await conferirFormas(empresaId, gateway, codigos, trazerDeOutro);
 
     // Credencial nova só é gravada depois que o gateway a aceita.
     const conta = credencial ? await gateway.conferirCredencial(credencial) : atual.conta;
@@ -168,6 +175,18 @@ router.post(
     if (!usada) throw erroDeCampo(["credencial"], "Informe a credencial do gateway.");
 
     res.json({ conta: await gateway.conferirCredencial(usada) });
+  }),
+);
+
+// O certificado público (.pem) de dentro do arquivo A1, para o lojista cadastrar
+// no portal do banco antes de ter o resto da credencial. Nada é gravado.
+router.post(
+  "/:gateway/certificado",
+  asyncHandler(async (req, res) => {
+    const { certificadoSchema } = gatewayDaRota(req);
+    if (!certificadoSchema) throw new HttpError(404, "Este gateway não usa certificado.");
+    const { publico, titular, validoAte } = certificadoSchema.parse(req.body);
+    res.json({ pem: publico, titular, validoAte });
   }),
 );
 

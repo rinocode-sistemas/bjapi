@@ -25,6 +25,7 @@
     "dotenv": "^17.4.2",
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.3",
+    "node-forge": "^1.4.5",
     "nodemailer": "^9.0.5",
     "sanitize-html": "^2.17.7",
     "sharp": "^0.35.5",
