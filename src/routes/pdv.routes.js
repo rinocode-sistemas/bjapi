@@ -16,8 +16,9 @@ const { rotasDeModelos } = require("./etiquetas.routes");
 // beijaflor (frentecaixa); daqui leva só o que existe apenas na BjStore: a
 // tabela de preço padrão da loja e a "Qtd. atacado" de cada produto (se a loja
 // aplica a tabela conforme a quantidade), para aplicar off-line a mesma regra
-// de lib/precoResolver.js, as promoções com o preço de antes, os modelos de
-// etiqueta e as cobranças do gateway de pagamento (o QR Code do Pix da venda).
+// de lib/precoResolver.js, as promoções com o preço de antes, a validade e a
+// tara para a carga da balança, os modelos de etiqueta e as cobranças do
+// gateway de pagamento (o QR Code do Pix da venda).
 //
 // Quando a empresa não usa a BjStore como fonte de preço, a resposta leva
 // `codigo` = "sem_loja", "loja_inativa", "catalogo_externo" ou
@@ -179,6 +180,25 @@ async function promocoesDaLoja(empresa) {
   }));
 }
 
+// Validade e tara do cadastro, para a carga da balança: o frentecaixa, de onde o
+// PDV tira os produtos, manda as duas zeradas em todos.
+async function dadosDaBalanca(empresa) {
+  const produtos = await prisma.produto.findMany({
+    where: {
+      empresaId: empresa.id,
+      ativo: true,
+      OR: [{ validadeDias: { gt: 0 } }, { tara: { gt: 0 } }],
+    },
+    select: { codigo: true, validadeDias: true, tara: true },
+  });
+  return produtos.map((p) => ({
+    produtoCodigo: p.codigo,
+    validadeDias: p.validadeDias ?? 0,
+    // Em kg.
+    tara: Number(p.tara),
+  }));
+}
+
 // Sempre sincroniza a loja com o ERP antes de responder, para o PDV nunca
 // levar tabela desatualizada. Se o ERP falhar, responde erro (502) em vez
 // de dados velhos: o PDV mantém as regras que já tem.
@@ -198,8 +218,12 @@ router.get(
       throw err;
     }
 
-    const [tabela, promocoes] = await Promise.all([tabelaPadrao(empresa), promocoesDaLoja(empresa)]);
-    res.json({ sincronizadoEm: resultado.ultimaSincronizacao, tabela, promocoes });
+    const [tabela, promocoes, balanca] = await Promise.all([
+      tabelaPadrao(empresa),
+      promocoesDaLoja(empresa),
+      dadosDaBalanca(empresa),
+    ]);
+    res.json({ sincronizadoEm: resultado.ultimaSincronizacao, tabela, promocoes, balanca });
   }),
 );
 
