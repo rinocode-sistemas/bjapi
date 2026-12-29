@@ -7,9 +7,8 @@
 // Os textos do ERP são os que o próprio beijaflor usa ("Este Produto Foi
 // Descontinuado.", "Produto: (10)-BATATA com estoque insuficiente. ...").
 
-const LANCAR_NO_ERP = "lance o pedido direto no ERP";
-// Quando a frase já falou do ERP.
-const LANCAR_LA = "lance o pedido por lá";
+// O botão "Reenviar ao ERP" do pedido (reenviarPedidoErp.js).
+const REENVIAR = "reenvie o pedido";
 
 const comPonto = (s) => (/[.!?…]$/.test(s) ? s : `${s}.`);
 
@@ -53,7 +52,8 @@ function descreverForaDoCadastro({ desativados, inexistentes }) {
 }
 
 function explicarProduto(mensagem, itens, produtos) {
-  const orientacao = `Reative o produto no ERP ou combine a troca com o cliente e ${LANCAR_LA}.`;
+  const SEM_VOLTA = "Se ele não volta à venda, combine a troca com o cliente e lance o pedido no ERP.";
+  const orientacao = `Reative o produto no ERP e ${REENVIAR}. ${SEM_VOLTA}`;
   const titulo = "Produto desativado, descontinuado ou excluído no ERP";
 
   // Algumas mensagens dizem o código ("Produto não encontrado - Codigo 10 - ...").
@@ -69,7 +69,7 @@ function explicarProduto(mensagem, itens, produtos) {
   return {
     titulo,
     motivo: "O ERP recusou um dos produtos deste pedido, mas não disse qual.",
-    orientacao: `Confira no cadastro do ERP os produtos do pedido. Depois, reative o produto ou combine a troca com o cliente e ${LANCAR_LA}.`,
+    orientacao: `Procure no cadastro do ERP o produto parado, reative-o e ${REENVIAR}. ${SEM_VOLTA}`,
   };
 }
 
@@ -80,7 +80,7 @@ const REGRAS = [
     explicar: ({ mensagem }) => ({
       titulo: "Produto sem estoque no ERP",
       motivo: comPonto(mensagem),
-      orientacao: `Acerte o estoque no ERP e ${LANCAR_LA}.`,
+      orientacao: `Acerte o estoque no ERP e ${REENVIAR}.`,
     }),
   },
   {
@@ -88,11 +88,49 @@ const REGRAS = [
     explicar: ({ mensagem, itens, produtos }) => explicarProduto(mensagem, itens, produtos),
   },
   {
+    // Loja que não permite CPF/CNPJ repetido no cadastro do ERP.
+    quando: /mesmo (cpf|cnpj)|(cpf|cnpj).*(j[aá] (foi )?cadastrad|duplicad|j[aá] existe)/i,
+    explicar: ({ mensagem }) => ({
+      titulo: "CPF/CNPJ já cadastrado em outro cliente no ERP",
+      motivo: comPonto(mensagem),
+      orientacao: `Corrija o CPF/CNPJ do pedido, ou acerte o cadastro do cliente no ERP, e ${REENVIAR}.`,
+      corrigir: "cpfCnpj",
+    }),
+  },
+  {
+    quando: /cliente j[aá] cadastrado com o nome/i,
+    explicar: ({ mensagem }) => ({
+      titulo: "Já existe um cliente com este nome no ERP",
+      motivo: comPonto(mensagem),
+      orientacao: `Corrija o nome no pedido, ou acerte o cadastro do cliente no ERP, e ${REENVIAR}.`,
+      corrigir: "nome",
+    }),
+  },
+  {
+    quando: /telefone.*inv[aá]lid/i,
+    explicar: () => ({
+      titulo: "Telefone do cliente inválido",
+      motivo: "O ERP não aceitou o telefone que o cliente digitou no pedido.",
+      orientacao: `Confirme o número com o cliente, corrija e ${REENVIAR}.`,
+      corrigir: "telefone",
+    }),
+  },
+  {
+    quando: /inscri[cç][aã]o estadual/i,
+    explicar: ({ mensagem }) => ({
+      titulo: "Inscrição estadual recusada pelo ERP",
+      motivo: comPonto(mensagem),
+      orientacao: `Confirme a inscrição com o cliente, corrija e ${REENVIAR}.`,
+      corrigir: "inscricaoEstadual",
+    }),
+  },
+  {
     quando: /(cpf|cnpj).*inv[aá]lid/i,
     explicar: () => ({
       titulo: "CPF/CNPJ do cliente inválido",
       motivo: "O ERP não aceitou o CPF/CNPJ que o cliente digitou no pedido.",
-      orientacao: `Confirme o número com o cliente e ${LANCAR_NO_ERP}.`,
+      orientacao: `Confirme o número com o cliente, corrija e ${REENVIAR}.`,
+      corrigir: "cpfCnpj",
     }),
   },
   {
@@ -100,7 +138,7 @@ const REGRAS = [
     explicar: () => ({
       titulo: "Caixa fechado no ERP",
       motivo: "O usuário do ERP usado pela loja está com o caixa fechado.",
-      orientacao: `Abra o caixa no ERP e ${LANCAR_LA}.`,
+      orientacao: `Abra o caixa no ERP e ${REENVIAR}.`,
     }),
   },
   {
@@ -108,7 +146,7 @@ const REGRAS = [
     explicar: () => ({
       titulo: "Forma de pagamento não existe no ERP",
       motivo: "A forma de pagamento escolhida pelo cliente não foi encontrada no ERP.",
-      orientacao: `Sincronize a loja em "Autenticação", confira as formas de pagamento e ${LANCAR_NO_ERP}.`,
+      orientacao: `Confira o cadastro dela no ERP e ${REENVIAR}.`,
     }),
   },
   {
@@ -116,7 +154,7 @@ const REGRAS = [
     explicar: () => ({
       titulo: "Vendedor não existe no ERP",
       motivo: "O vendedor padrão da loja não foi encontrado no ERP.",
-      orientacao: `Escolha outro vendedor padrão em "Configurações", no menu, e ${LANCAR_NO_ERP}.`,
+      orientacao: `Escolha outro vendedor padrão em "Configurações", no menu, e ${REENVIAR}.`,
     }),
   },
   {
@@ -125,7 +163,7 @@ const REGRAS = [
       titulo: "A loja não conseguiu entrar no ERP",
       motivo:
         "O login do beijaflor ERP salvo na loja não funcionou: a senha pode ter mudado ou o ERP estava fora do ar.",
-      orientacao: `Confira o login em "Autenticação", no menu, e ${LANCAR_NO_ERP}.`,
+      orientacao: `Confira o login em "Autenticação", no menu, e ${REENVIAR}.`,
     }),
   },
   {
@@ -134,21 +172,23 @@ const REGRAS = [
     explicar: () => ({
       titulo: "Sem conexão com o ERP",
       motivo: "A loja não conseguiu se conectar ao beijaflor ERP na hora do envio.",
-      orientacao: `Quando o ERP voltar, ${LANCAR_LA}.`,
+      orientacao: `Quando o ERP voltar, ${REENVIAR}.`,
     }),
   },
   {
-    // Sem resposta, o pedido pode ter sido gravado lá: lançar de novo sem
-    // olhar duplicaria a venda.
-    quando: /demorou demais|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|resposta inesperada/i,
+    // Sem resposta, o pedido pode ter sido gravado lá: reenviar sem olhar
+    // poderia duplicar a venda.
+    podeTerChegado: true,
+    quando: /ainda n[ãa]o confirmou|demorou demais|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|resposta inesperada/i,
     explicar: () => ({
       titulo: "O ERP não confirmou o pedido",
       motivo: "O envio ficou sem confirmação do beijaflor ERP, e o pedido pode ter sido gravado lá.",
-      orientacao: "Procure o pedido no ERP pelo nome do cliente e só lance se ele não estiver lá.",
+      orientacao: "Procure o pedido no ERP pelo nome do cliente e só reenvie se ele não estiver lá.",
     }),
   },
   {
     // Erro interno do servidor do ERP (Entity Framework), sem o motivo.
+    podeTerChegado: true,
     quando: /inner exception|an error (has )?occurred|sem dizer o motivo \(HTTP 5/i,
     explicar: ({ itens, produtos }) => {
       const fora = descreverForaDoCadastro(foraDoCadastro(itens, produtos));
@@ -157,28 +197,41 @@ const REGRAS = [
         motivo: fora
           ? `O ERP não informou o motivo, mas a causa provável é esta: ${fora}`
           : "O ERP teve um erro interno e não informou o motivo.",
-        orientacao: `Confira no ERP se o pedido chegou. Se não chegou, ${LANCAR_LA}.`,
+        orientacao: `Confira no ERP se o pedido chegou. Se não chegou, ${REENVIAR}.`,
       };
     },
   },
 ];
 
+const limpar = (mensagem) => String(mensagem ?? "").trim();
+const regraDe = (texto) => REGRAS.find((r) => r.quando.test(texto));
+
+/** Com este erro, o pedido pode ter sido gravado no ERP mesmo assim. */
+function podeTerChegado(mensagem) {
+  return Boolean(regraDe(limpar(mensagem))?.podeTerChegado);
+}
+
 /**
  * @param {string|null} mensagem Pedido.erpErro
  * @param {{produtoCodigo: number, descricao: string}[]} itens do pedido
  * @param {Map<number, {ativo: boolean}>} produtos cadastro atual, por código
- * @returns {{titulo: string, motivo: string, orientacao: string}}
+ * @returns {{titulo: string, motivo: string, orientacao: string,
+ *   corrigir: "cpfCnpj"|"nome"|"telefone"|"inscricaoEstadual"|null,
+ *   podeTerChegado: boolean}} `corrigir`: o dado do cliente que o ERP recusou
  */
 function explicarErroErp(mensagem, itens, produtos) {
-  const texto = String(mensagem ?? "").trim();
-  const contexto = { mensagem: texto, itens: itensUnicos(itens), produtos };
-  const regra = REGRAS.find((r) => r.quando.test(texto));
-  if (regra) return regra.explicar(contexto);
-  return {
+  const texto = limpar(mensagem);
+  const regra = regraDe(texto);
+  const explicacao = regra?.explicar({ mensagem: texto, itens: itensUnicos(itens), produtos }) ?? {
     titulo: "O ERP recusou o pedido",
     motivo: texto ? comPonto(texto) : "O ERP não informou o motivo.",
-    orientacao: `Resolva no ERP e ${LANCAR_LA}.`,
+    orientacao: `Resolva no ERP e ${REENVIAR}.`,
+  };
+  return {
+    corrigir: null,
+    ...explicacao,
+    podeTerChegado: Boolean(regra?.podeTerChegado),
   };
 }
 
-module.exports = { explicarErroErp };
+module.exports = { explicarErroErp, podeTerChegado };

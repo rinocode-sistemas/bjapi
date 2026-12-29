@@ -1,9 +1,14 @@
 const crypto = require("crypto");
 const { decrypt } = require("./crypto");
 const { retornaUsuario, gerarVendaMobilidadeOffline, BeijaflorApiError } = require("./beijaflorClient");
+const { apenasDigitos } = require("./documento");
 
-function apenasDigitos(valor) {
-  return String(valor ?? "").replace(/\D/g, "");
+// PedidoExterno do pedido no ERP, em formato de UUID e sempre o mesmo para o
+// mesmo pedido: o ERP não grava duas vendas com o mesmo número externo, então
+// um reenvio nunca duplica a que já chegou lá.
+function pedidoExterno(pedidoId) {
+  const h = crypto.createHash("sha256").update(`bfstore:${pedidoId}`).digest("hex");
+  return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)].join("-");
 }
 
 function formatarCpfCnpj(digitos) {
@@ -93,7 +98,7 @@ function montarPayload({ empresa, pedido }) {
 
   const payload = {
     EmpresaCodigo: Number(empresa.empresaCodigo),
-    PedidoExterno: crypto.randomUUID(),
+    PedidoExterno: pedidoExterno(pedido.id),
     Data: formatarData(pedido.createdAt),
     ClienteRazao: pedido.clienteRazaoSocial || pedido.clienteNome,
     ClienteFantasia: pedido.clienteNome,
@@ -133,7 +138,8 @@ function montarPayload({ empresa, pedido }) {
 
 // Nunca lança — quem chama (aceite automático ou manual do pedido) não deve
 // falhar por causa disso. Resultado sempre vai pro banco via
-// statusEnvioErp/erpPedidoId/erpErro, pro admin ver e (no futuro) reenviar.
+// statusEnvioErp/erpPedidoId/erpErro, pro admin ver e reenviar
+// (reenviarPedidoErp.js).
 // erpErro guarda o texto do ERP como veio; quem explica pra loja é
 // explicarErroErp.js, na leitura.
 async function enviarPedidoParaErp(prisma, empresaId, pedidoId) {
@@ -165,15 +171,11 @@ async function enviarPedidoParaErp(prisma, empresaId, pedidoId) {
     try {
       resultado = await gerarVendaMobilidadeOffline({ token: usuarioErp.TokenAcesso, venda: payload });
     } catch (err) {
-      // "Pedido já consta" — colisão de PedidoExterno (extremamente rara com
-      // UUID, mas a API já nos avisou que isso pode acontecer). Tenta uma
-      // vez com um id novo antes de desistir.
-      if (err instanceof BeijaflorApiError && err.duplicado) {
-        payload.PedidoExterno = crypto.randomUUID();
-        resultado = await gerarVendaMobilidadeOffline({ token: usuarioErp.TokenAcesso, venda: payload });
-      } else {
-        throw err;
-      }
+      // "Pedido já consta no beija-flor com número: X": um envio anterior
+      // chegou lá, só a resposta se perdeu. X é o número deste pedido.
+      const numero = err instanceof BeijaflorApiError && err.duplicado && /n[uú]mero\D*(\d+)/i.exec(err.message);
+      if (!numero) throw err;
+      resultado = numero[1];
     }
 
     await prisma.pedido.update({

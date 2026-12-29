@@ -212,7 +212,7 @@ function motivoDaRecusa(data, texto) {
 // Confirma o pedido no ERP (venda "offline", registrada pelo app mobile).
 // `PedidoExterno` precisa ser único por empresa no beijaflor — em duplicata
 // ele responde 400 com "Pedido já consta no beija-flor com número: X"; sinalizamos
-// isso via `err.duplicado` pro chamador decidir se tenta de novo com outro id.
+// isso via `err.duplicado`: o chamador tira da mensagem o número do pedido.
 async function gerarVendaMobilidadeOffline({ token, venda }) {
   const { status, data, texto } = await requestJson(
     `${BASE_URL}/api/mobilidade/GerarVendaMobilidadeOffLine`,

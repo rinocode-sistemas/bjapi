@@ -5,17 +5,15 @@ const { HttpError } = require("../lib/httpError");
 const { asyncHandler } = require("../lib/asyncHandler");
 const { carregarTabelaAtivaDaEmpresa, resolverPrecoProduto } = require("../lib/precoResolver");
 const { authenticate, requireRole } = require("../middleware/auth");
+const { apenasDigitos, cpfCnpjValido } = require("../lib/documento");
 const { enviarPedidoParaErp } = require("../lib/enviarPedidoErp");
+const { reenviarPedidoParaErp } = require("../lib/reenviarPedidoErp");
 const { consultarFaturamento, faturarPedido } = require("../lib/faturarPedidoErp");
 const { sincronizarEmpresaEmBackground } = require("../lib/backgroundSync");
 const { produtosDosPedidos, toAdminPedido } = require("../lib/pedidoSerializer");
 const { dispararEventoPedido, EVENTOS } = require("../lib/webhooks");
 
 const router = Router();
-
-function apenasDigitos(valor) {
-  return String(valor ?? "").replace(/\D/g, "");
-}
 
 function formatarMoeda(valor) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(valor);
@@ -117,6 +115,11 @@ router.post(
 
     const data = pedidoSchema.parse(req.body);
 
+    // Fora do schema: o cliente só vê a mensagem do erro, e a do schema é um
+    // "Dados inválidos." sem dizer qual.
+    if (!cpfCnpjValido(data.cliente.cpfCnpj)) {
+      throw new HttpError(400, "CPF/CNPJ inválido. Confira o número digitado.");
+    }
     if (data.tipoOperacao === "entrega" && !empresa.permiteEntrega) {
       throw new HttpError(400, "Esta loja não realiza entregas no momento.");
     }
@@ -890,6 +893,35 @@ router.patch(
 
     const produtos = await produtosDosPedidos(req.auth.empresaId, [atualizado]);
     res.json(toAdminPedido(atualizado, produtos));
+  }),
+);
+
+const reenvioSchema = z.object({
+  // Os dados do cliente como estão na tela, corrigidos ou não.
+  cliente: z.object({
+    cpfCnpj: z.string().trim(),
+    nome: z.string().trim().min(1).max(190),
+    telefone: z.string().trim(),
+    inscricaoEstadual: z.string().trim().max(30).nullable().optional(),
+  }),
+  conferidoNoErp: z.boolean(),
+});
+
+// Admin — reenvia ao ERP o pedido aceito cujo envio deu erro. 200 com o pedido
+// atualizado mesmo quando o ERP recusa de novo (o motivo vem em
+// erpErroDetalhe, como no aceite); 4xx quando não dá nem para tentar.
+router.post(
+  "/:id/reenviar-erp",
+  asyncHandler(async (req, res) => {
+    const { empresaId } = req.auth;
+    await reenviarPedidoParaErp(prisma, empresaId, req.params.id, reenvioSchema.parse(req.body));
+    sincronizarEmpresaEmBackground(empresaId, "pedido");
+
+    const pedido = await prisma.pedido.findUnique({
+      where: { id: req.params.id },
+      include: { itens: true, pagamentos: true },
+    });
+    res.json(toAdminPedido(pedido, await produtosDosPedidos(empresaId, [pedido])));
   }),
 );
 
