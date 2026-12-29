@@ -11,6 +11,14 @@ const ESPERA_SEM_RESPOSTA_MS = 2 * 60 * 1000;
 // meio, é o que fica (podeTerChegado reconhece a frase).
 const ENVIO_SEM_RESPOSTA = "O reenvio foi interrompido: o beijaflor ERP ainda não confirmou o pedido.";
 
+// Aceito aqui, mas fora do ERP: a loja ainda precisa resolver. O status continua
+// ACEITO — o cliente já foi avisado, e aceitar de novo enviaria outra vez.
+const PENDENTE_NO_ERP = {
+  statusEnvioErp: "ERRO",
+  status: { notIn: ["EM_PROCESSAMENTO", "CANCELADO"] },
+  empresa: { origemCatalogo: "BEIJAFLOR" },
+};
+
 // Dados do cliente corrigidos pela loja, prontos pra gravar no pedido.
 function corrigirCliente(pedido, cliente) {
   if (!cpfCnpjValido(cliente.cpfCnpj)) {
@@ -59,7 +67,8 @@ async function reenviarPedidoParaErp(prisma, empresaId, pedidoId, { cliente, con
     throw new HttpError(409, "Só pedidos aceitos vão para o ERP.");
   }
   if (pedido.statusEnvioErp === "ENVIADO") {
-    throw new HttpError(409, `Este pedido já está no ERP, com o nº ${pedido.erpPedidoId}.`);
+    const numero = pedido.erpPedidoId ? `, com o nº ${pedido.erpPedidoId}` : "";
+    throw new HttpError(409, `Este pedido já está no ERP${numero}.`);
   }
   if (pedido.statusEnvioErp !== "ERRO") {
     throw new HttpError(409, "O envio deste pedido ao ERP ainda não terminou.");
@@ -86,4 +95,17 @@ async function reenviarPedidoParaErp(prisma, empresaId, pedidoId, { cliente, con
   await enviarPedidoParaErp(prisma, empresaId, pedido.id);
 }
 
-module.exports = { reenviarPedidoParaErp };
+// A loja diz que o pedido já está no ERP (lançou à mão, ou o envio chegou e só a
+// resposta se perdeu). Sai da pendência e não vai mais ser enviado. Fica sem o
+// número do ERP de propósito: digitado errado, o painel faturaria outra venda.
+async function marcarPedidoNoErp(prisma, empresaId, pedidoId) {
+  const { count } = await prisma.pedido.updateMany({
+    where: { id: pedidoId, empresaId, ...PENDENTE_NO_ERP },
+    data: { statusEnvioErp: "ENVIADO", erpPedidoId: null, erpErro: null },
+  });
+  if (count === 0) {
+    throw new HttpError(409, "Este pedido não está mais pendente no ERP. Atualize a página.");
+  }
+}
+
+module.exports = { PENDENTE_NO_ERP, reenviarPedidoParaErp, marcarPedidoNoErp };

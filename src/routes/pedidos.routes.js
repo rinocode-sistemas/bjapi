@@ -7,7 +7,11 @@ const { carregarTabelaAtivaDaEmpresa, resolverPrecoProduto } = require("../lib/p
 const { authenticate, requireRole } = require("../middleware/auth");
 const { apenasDigitos, cpfCnpjValido } = require("../lib/documento");
 const { enviarPedidoParaErp } = require("../lib/enviarPedidoErp");
-const { reenviarPedidoParaErp } = require("../lib/reenviarPedidoErp");
+const {
+  PENDENTE_NO_ERP,
+  marcarPedidoNoErp,
+  reenviarPedidoParaErp,
+} = require("../lib/reenviarPedidoErp");
 const { consultarFaturamento, faturarPedido } = require("../lib/faturarPedidoErp");
 const { sincronizarEmpresaEmBackground } = require("../lib/backgroundSync");
 const { produtosDosPedidos, toAdminPedido } = require("../lib/pedidoSerializer");
@@ -543,7 +547,8 @@ router.patch(
   }),
 );
 
-// Admin — fila de pedidos aguardando aceite/recusa. Sem paginação: com
+// Admin — fila do que a loja precisa resolver: pedidos aguardando aceite/recusa
+// e os aceitos que não entraram no ERP. Sem paginação: com
 // autoAceitarPedidos ligado (padrão) essa lista tende a ficar vazia, e
 // mesmo desligado é o tipo de lista que a loja precisa ver por inteiro, não
 // aos pedaços.
@@ -551,7 +556,10 @@ router.get(
   "/aguardando",
   asyncHandler(async (req, res) => {
     const pedidos = await prisma.pedido.findMany({
-      where: { empresaId: req.auth.empresaId, status: "EM_PROCESSAMENTO" },
+      where: {
+        empresaId: req.auth.empresaId,
+        OR: [{ status: "EM_PROCESSAMENTO" }, PENDENTE_NO_ERP],
+      },
       include: { itens: true, pagamentos: true },
       orderBy: { numero: "desc" },
     });
@@ -568,7 +576,8 @@ const PEDIDOS_NOVOS_LIMITE = 20;
 // Sem `aposNumero` (primeira chamada) devolve só o número do último pedido,
 // pra o painel marcar o ponto de partida sem notificar o que já existia.
 // `aguardando` (quantos esperam aceite/recusa) decide se o alarme sonoro
-// continua tocando.
+// continua tocando — por isso não conta os pendentes no ERP, que podem levar
+// horas pra resolver.
 router.get(
   "/novos",
   asyncHandler(async (req, res) => {
@@ -916,6 +925,22 @@ router.post(
     const { empresaId } = req.auth;
     await reenviarPedidoParaErp(prisma, empresaId, req.params.id, reenvioSchema.parse(req.body));
     sincronizarEmpresaEmBackground(empresaId, "pedido");
+
+    const pedido = await prisma.pedido.findUnique({
+      where: { id: req.params.id },
+      include: { itens: true, pagamentos: true },
+    });
+    res.json(toAdminPedido(pedido, await produtosDosPedidos(empresaId, [pedido])));
+  }),
+);
+
+// Admin — o pedido que deu erro no envio já está no ERP: tira da pendência sem
+// enviar de novo.
+router.post(
+  "/:id/ja-no-erp",
+  asyncHandler(async (req, res) => {
+    const { empresaId } = req.auth;
+    await marcarPedidoNoErp(prisma, empresaId, req.params.id);
 
     const pedido = await prisma.pedido.findUnique({
       where: { id: req.params.id },
