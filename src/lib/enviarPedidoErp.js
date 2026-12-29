@@ -134,6 +134,8 @@ function montarPayload({ empresa, pedido }) {
 // Nunca lança — quem chama (aceite automático ou manual do pedido) não deve
 // falhar por causa disso. Resultado sempre vai pro banco via
 // statusEnvioErp/erpPedidoId/erpErro, pro admin ver e (no futuro) reenviar.
+// erpErro guarda o texto do ERP como veio; quem explica pra loja é
+// explicarErroErp.js, na leitura.
 async function enviarPedidoParaErp(prisma, empresaId, pedidoId) {
   const marcarErro = async (mensagem) => {
     await prisma.pedido
@@ -185,6 +187,8 @@ async function enviarPedidoParaErp(prisma, empresaId, pedidoId) {
         : err instanceof Error
           ? err.message
           : "Erro desconhecido ao enviar o pedido ao ERP.";
+    const http = err?.status ? ` (HTTP ${err.status})` : "";
+    console.error(`[erp] ${empresa.slug}: pedido #${pedido.numero} não enviado${http}: ${mensagem}`);
     await marcarErro(mensagem);
   }
 }

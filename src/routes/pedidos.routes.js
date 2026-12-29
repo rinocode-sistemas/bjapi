@@ -8,7 +8,7 @@ const { authenticate, requireRole } = require("../middleware/auth");
 const { enviarPedidoParaErp } = require("../lib/enviarPedidoErp");
 const { consultarFaturamento, faturarPedido } = require("../lib/faturarPedidoErp");
 const { sincronizarEmpresaEmBackground } = require("../lib/backgroundSync");
-const { unidadesDosPedidos, toAdminPedido } = require("../lib/pedidoSerializer");
+const { produtosDosPedidos, toAdminPedido } = require("../lib/pedidoSerializer");
 const { dispararEventoPedido, EVENTOS } = require("../lib/webhooks");
 
 const router = Router();
@@ -552,8 +552,8 @@ router.get(
       include: { itens: true, pagamentos: true },
       orderBy: { numero: "desc" },
     });
-    const unidades = await unidadesDosPedidos(req.auth.empresaId, pedidos);
-    res.json(pedidos.map((p) => toAdminPedido(p, unidades)));
+    const produtos = await produtosDosPedidos(req.auth.empresaId, pedidos);
+    res.json(pedidos.map((p) => toAdminPedido(p, produtos)));
   }),
 );
 
@@ -647,9 +647,9 @@ router.get(
     const temMais = pedidos.length > limite;
     const pagina = temMais ? pedidos.slice(0, limite) : pedidos;
 
-    const unidades = await unidadesDosPedidos(req.auth.empresaId, pagina);
+    const produtos = await produtosDosPedidos(req.auth.empresaId, pagina);
     res.json({
-      itens: pagina.map((p) => toAdminPedido(p, unidades)),
+      itens: pagina.map((p) => toAdminPedido(p, produtos)),
       proximoCursor: temMais ? pagina[pagina.length - 1].numero : null,
     });
   }),
@@ -888,8 +888,8 @@ router.patch(
       });
     }
 
-    const unidades = await unidadesDosPedidos(req.auth.empresaId, [atualizado]);
-    res.json(toAdminPedido(atualizado, unidades));
+    const produtos = await produtosDosPedidos(req.auth.empresaId, [atualizado]);
+    res.json(toAdminPedido(atualizado, produtos));
   }),
 );
 

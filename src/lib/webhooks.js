@@ -1,7 +1,7 @@
 const crypto = require("crypto");
 const prisma = require("./prisma");
 const { encrypt, decrypt } = require("./crypto");
-const { unidadesDosPedidos, toPedidoExterno } = require("./pedidoSerializer");
+const { produtosDosPedidos, toPedidoExterno } = require("./pedidoSerializer");
 
 // Webhooks da API externa — avisam o ERP de terceiro sobre eventos de pedido
 // sem ele precisar ficar consultando /v1/pedidos.
@@ -64,8 +64,8 @@ async function enfileirarEventoPedido(empresaId, evento, pedidoId, { excetoToken
     include: { itens: true, pagamentos: true },
   });
   if (!pedido) return [];
-  const unidades = await unidadesDosPedidos(empresaId, [pedido]);
-  const dados = toPedidoExterno(pedido, unidades);
+  const produtos = await produtosDosPedidos(empresaId, [pedido]);
+  const dados = toPedidoExterno(pedido, produtos);
 
   const entregas = await prisma.$transaction(
     tokens.map((t) =>

@@ -46,7 +46,7 @@ function requestJson(urlString, { method, headers, body, timeoutMs = TIMEOUT_MS 
           } catch {
             parsed = null;
           }
-          resolve({ status: res.statusCode ?? 0, data: parsed });
+          resolve({ status: res.statusCode ?? 0, data: parsed, texto: data });
         });
       },
     );
@@ -189,12 +189,32 @@ async function retornaTabelasDePrecoComItens({
   return data;
 }
 
+// Motivo que o beijaflor deu na recusa, ou "" se não deu. A frase vem em
+// `Message` (ou `erro`), ou o corpo é a própria frase. Nas falhas internas a
+// `Message` é genérica ("An error has occurred.") e o motivo de verdade está
+// em ExceptionMessage/InnerException: vai junto, entre parênteses.
+function motivoDaRecusa(data, texto) {
+  if (typeof data === "string") return data.trim();
+  if (data && typeof data === "object") {
+    const frase = data.Message ?? data.erro;
+    let detalhe = data.ExceptionMessage ?? data.MessageDetail;
+    for (let e = data.InnerException; e && typeof e === "object"; e = e.InnerException) {
+      detalhe = e.ExceptionMessage ?? e.Message ?? detalhe;
+    }
+    if (typeof frase !== "string") return "";
+    return typeof detalhe === "string" && detalhe ? `${frase} (${detalhe})` : frase;
+  }
+  // Página de erro do servidor (HTML) não diz nada a quem lê.
+  const corpo = String(texto ?? "").trim();
+  return corpo.startsWith("<") ? "" : corpo.slice(0, 500);
+}
+
 // Confirma o pedido no ERP (venda "offline", registrada pelo app mobile).
 // `PedidoExterno` precisa ser único por empresa no beijaflor — em duplicata
 // ele responde 400 com "Pedido já consta no beija-flor com número: X"; sinalizamos
 // isso via `err.duplicado` pro chamador decidir se tenta de novo com outro id.
 async function gerarVendaMobilidadeOffline({ token, venda }) {
-  const { status, data } = await requestJson(
+  const { status, data, texto } = await requestJson(
     `${BASE_URL}/api/mobilidade/GerarVendaMobilidadeOffLine`,
     {
       method: "POST",
@@ -204,9 +224,10 @@ async function gerarVendaMobilidadeOffline({ token, venda }) {
   );
   if (status < 200 || status >= 300) {
     const mensagem =
-      (data && typeof data === "object" && typeof data.Message === "string" && data.Message) ||
-      "Não foi possível enviar o pedido ao beijaflor ERP.";
+      motivoDaRecusa(data, texto) ||
+      `O beijaflor ERP recusou o pedido sem dizer o motivo (HTTP ${status}).`;
     const err = new BeijaflorApiError(mensagem);
+    err.status = status;
     err.duplicado = /já consta/i.test(mensagem);
     throw err;
   }

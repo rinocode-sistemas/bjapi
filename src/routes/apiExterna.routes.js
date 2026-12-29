@@ -4,7 +4,7 @@ const prisma = require("../lib/prisma");
 const { HttpError } = require("../lib/httpError");
 const { asyncHandler } = require("../lib/asyncHandler");
 const { authenticateApiToken, requireEscopo } = require("../middleware/apiTokenAuth");
-const { unidadesDosPedidos, toPedidoExterno } = require("../lib/pedidoSerializer");
+const { produtosDosPedidos, toPedidoExterno } = require("../lib/pedidoSerializer");
 const { dispararEventoPedido, EVENTOS } = require("../lib/webhooks");
 const catalogoRoutes = require("./apiExternaCatalogo.routes");
 const configuracaoRoutes = require("./apiExternaConfiguracao.routes");
@@ -147,10 +147,10 @@ router.get(
 
     const temMais = pedidos.length > limit;
     const pagina = temMais ? pedidos.slice(0, limit) : pedidos;
-    const unidades = await unidadesDosPedidos(empresaId, pagina);
+    const produtos = await produtosDosPedidos(empresaId, pagina);
 
     res.json({
-      itens: pagina.map((p) => toPedidoExterno(p, unidades)),
+      itens: pagina.map((p) => toPedidoExterno(p, produtos)),
       proximoCursor: temMais ? pagina[pagina.length - 1].numero : null,
     });
   }),
@@ -162,8 +162,8 @@ router.get(
   asyncHandler(async (req, res) => {
     const empresaId = req.apiToken.empresaId;
     const pedido = await buscarPedidoPorNumero(empresaId, req.params.numero);
-    const unidades = await unidadesDosPedidos(empresaId, [pedido]);
-    res.json(toPedidoExterno(pedido, unidades));
+    const produtos = await produtosDosPedidos(empresaId, [pedido]);
+    res.json(toPedidoExterno(pedido, produtos));
   }),
 );
 
@@ -219,8 +219,8 @@ router.patch(
     }
 
     const pedido = await buscarPedidoPorNumero(empresaId, numero);
-    const unidades = await unidadesDosPedidos(empresaId, [pedido]);
-    res.json(toPedidoExterno(pedido, unidades));
+    const produtos = await produtosDosPedidos(empresaId, [pedido]);
+    res.json(toPedidoExterno(pedido, produtos));
   }),
 );
 
